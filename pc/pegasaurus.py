@@ -1799,6 +1799,17 @@ def push_results_to_phone(scanner, outdir, v_status, v_text):
 
 DEEP_TOKEN = re.compile(rb"[A-Za-z0-9][A-Za-z0-9_\-.]{2,252}")
 DEEP_PATH = re.compile(rb"/[A-Za-z0-9_\-./]{3,300}")
+# A line that is just a long comma-separated list of app names is a settings list, not a trace: Google sends every
+# phone lists like "SmartNotification__excluded_packages" naming hundreds of apps (mSpy and Eyezy included), and app
+# manifests list apps they look for. Matching names inside such lists gave a false "spyware found" on a clean phone.
+DEEP_LIST_ITEM = re.compile(rb"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\s*,")
+
+
+def strip_name_lists(data):
+    if data.count(b",") < 8:
+        return data
+    return b"\n".join(l for l in data.split(b"\n")
+                      if l.count(b",") < 8 or len(DEEP_LIST_ITEM.findall(l)) < 8)
 
 
 def deep_scan(scanner, outdir):
@@ -1829,6 +1840,7 @@ def deep_scan(scanner, outdir):
         source = "system logs and service dumps"
     tokens, names = set(), set()
     for _, data in blobs:
+        data = strip_name_lists(data)
         for t in DEEP_TOKEN.findall(data):
             tokens.add(t.decode("ascii", "ignore").lower().strip("."))
         for pth in DEEP_PATH.findall(data):
