@@ -1,0 +1,23 @@
+name: Release
+# Builds the download page (GitHub Release) whenever a version tag like v2.0 is pushed.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the APK is signed with the official certificate
+        run: |
+          OFFICIAL=a1afb4ededd9398d3021c4409d96055562be72629cb0acec1fff1296b5b97157
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $APKSIGNER verify --print-certs release/Pegasaurus-2.0.apk | grep -qi "SHA-256 digest: $OFFICIAL"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/Pegasaurus-2.0.apk pc/pegasaurus.py \
+            --title "Pegasaurus ${GITHUB_REF_NAME#v}" --notes-file release/RELEASE-NOTES.md
