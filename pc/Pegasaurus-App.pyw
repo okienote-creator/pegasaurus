@@ -54,7 +54,7 @@ STEPS = [
     ("connect", "Connect to your phone", ("Looking for the phone", "Wireless setup")),
     ("app", "Install the phone app and turn on \"Fix it for me\"", ("Installing ", "Fix it for me is ON")),
     ("lists", "Get the newest spyware lists", ("Updating spyware indicator lists",)),
-    ("checks", "Check apps, settings and permissions", ("Running ", "checks...")),
+    ("checks", "Check apps, settings and permissions", ("Running ",)),
     ("deep", "Deep search of Android's own records (2-10 minutes)", ("Deep scan:",)),
     ("fix", "Fix risky settings for you", ("=== Fixing ===", "Nothing to fix automatically", "Auto-remove is ON")),
 ]
@@ -319,6 +319,7 @@ class App(tk.Tk):
         self.lines = []
         self.verdict = None
         self.report_dir = None
+        self.old_app = False
         self.show_progress()
         threading.Thread(target=self.run_scan, daemon=True).start()
 
@@ -443,15 +444,24 @@ class App(tk.Tk):
         if hasattr(self, "log") and self.log.winfo_exists():
             self.log.insert("end", line + "\n")
             self.log.see("end")
+        s0 = line.strip()
         for key, _, keys in STEPS:
-            if any(k in line for k in keys):
+            if any(s0.startswith(k) for k in keys):   # start of line only: details from the phone can't move steps
                 if key == "app" and "Fix it for me is ON" in line:
                     self.set_step("app", "done")
                 else:
                     self.set_step(key, "active")
-        if line.startswith(("Install failed", "Couldn't turn on Fix it for me", "Nothing was changed. To do it",
-                            "Couldn't uninstall the old Pegasaurus")) or "not found and the app isn't on" in line:
-            self.set_step("app", "failed")
+        # a yes/no prompt has no newline, so the next line is glued to it: look anywhere in the line
+        # take only the text after a glued prompt, and only before the checks start: detail lines from the phone (account
+        # names, app names) are written by other apps and must never be able to fake a failure
+        tail = s0.rsplit("[y/N] ", 1)[-1]
+        if self.state.get("checks") == "pending":
+            if tail.startswith(("Install failed", "Couldn't turn on Fix it for me", "Nothing was changed. To do it",
+                                "Couldn't uninstall the old Pegasaurus")) or \
+                    tail.endswith("--setup path/to/Pegasaurus-2.0.apk"):
+                self.set_step("app", "failed")
+            if tail.startswith("The Pegasaurus already on this phone is an older version (1.0)"):
+                self.old_app = True
         m = re.match(r"Full report: (.+report\.html)\s*$", line)
         if m:
             self.report_dir = Path(m.group(1)).parent
@@ -491,13 +501,40 @@ class App(tk.Tk):
                 elif v == "pending":
                     self.state[k] = "skipped"
         findings = read_report(self.report_dir) if self.report_dir else []
+        fixed_titles = set()
+        try:
+            import json
+            fixed_titles = set(json.loads((self.report_dir / "fixed.json").read_text("utf-8")))
+        except Exception:
+            pass
+        for f in findings:   # report.txt was written before fixing: a check whose fixes all went through is done
+            if f["status"] == "WARN" and f["title"] in fixed_titles:
+                f["status"] = "FIXED"
+        states = dict(getattr(self, "state", {}))
+        names = {k: t for k, t, _ in STEPS}
+        problems = []
+        if self.old_app:
+            problems.append("An old Pegasaurus (version 1.0) is on the phone and has to be removed first. On the phone, "
+                            "hold the Pegasaurus icon > Uninstall, then press Scan again.")
+        for k, v in states.items():
+            if v == "failed":
+                problems.append(f"Didn't work: {names[k]}. Press \"Show details\" next time to see why.")
+        if states.get("app") == "skipped":
+            problems.append("The phone app couldn't be installed or updated this time (no internet?). If \"Fix it "
+                            "for me\" was set up before, it still works.")
+        # fix results are printed after the verdict; findings' details (which hold phone text) come before it
+        vi = max((i for i, l in enumerate(self.lines) if l.startswith("VERDICT: ")), default=len(self.lines))
+        after = self.lines[vi + 1:]
+        problems += [l.strip() for l in after if re.match(r"\s*(FAILED|PARTLY done)", l)]
+        if rc not in (0, None) and self.verdict is not None:
+            problems.append("The scan stopped with an error after the checks. Some fixes may not have been tried.")
         self.clear()
         if self.verdict is None:
             color, icon, head = RED, "!", "The scan didn't finish"
             text = scan_problem(self.lines)
         else:
             bad = any(f["status"] == "BAD" for f in findings) or "FOUND" in self.verdict
-            warn = any(f["status"] == "WARN" for f in findings)
+            warn = any(f["status"] == "WARN" for f in findings) or bool(problems)
             if self.verdict.startswith("Pegasaurus couldn't fully check"):
                 color, icon, head = (RED if bad else ORANGE), "!", "Couldn't fully check for known spyware"
             elif bad:
@@ -519,7 +556,7 @@ class App(tk.Tk):
         tk.Label(col, text=text, font=(FONT, 11), fg="white", bg=color, anchor="w", justify="left",
                  wraplength=600).pack(anchor="w")
 
-        fixed = [m.group(1) for m in (re.match(r"\s*done: (.+)", l) for l in self.lines) if m]
+        fixed = [m.group(1) for m in (re.match(r"\s*done: (.+)", l) for l in after) if m]
         decide = [m.group(1) for m in (re.match(r"\s*skipped \(needs your decision[^)]*\): (.+)", l)
                                        for l in self.lines) if m]
         by_hand, on = [], False
@@ -549,6 +586,14 @@ class App(tk.Tk):
         sb.pack(side="right", fill="y")
         canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
 
+        if problems:
+            self.label(inner, "Not finished", 15, True, color=RED).pack(anchor="w", padx=24, pady=(14, 2))
+            c = tk.Frame(inner, bg=CARD, highlightbackground=RED, highlightthickness=1)
+            c.pack(fill="x", padx=24, pady=5)
+            for l in problems[:20]:
+                self.label(c, "✗  " + l, 10, wraplength=640).pack(anchor="w", padx=14, pady=2)
+            tk.Frame(c, bg=CARD, height=6).pack()
+        fixed += [f["title"] for f in findings if f["status"] == "FIXED"]
         todo = [f for f in findings if f["status"] in ("BAD", "WARN")]
         if todo:
             self.label(inner, "What to look at", 15, True).pack(anchor="w", padx=24, pady=(14, 2))

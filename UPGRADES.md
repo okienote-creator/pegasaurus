@@ -188,3 +188,20 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
   fake AI apps, no "new keyboard" alarm after updating, Secure Folder apps get their real names, system programs own their ports.
 - 114. **Honest wording:** no "all clear"/"healthy"/"nothing behaves like spyware"; offline PC runs say "couldn't fully check" instead
   of "No known spyware was found"; a broken download never wipes a good saved spyware list.
+
+### Wave 8: first real-phone test, and 10x easier to use
+- 115. **First real-phone test (Samsung, Android 17):** the PC scan ran end to end. The deep search reported mSpy
+  "traces" that were only Google's own settings list naming hundreds of apps. Long comma-separated app-name lists are
+  now skipped, so that can't raise a false alarm again; real traces (an app starting, a package record) still count.
+- 116. **Windows app, no typing:** double-click `pc/Pegasaurus.bat` (installs Python if needed), plug in the phone,
+  press PROTECT MY PHONE. It watches for the phone ("Plug in your phone" / "Tap Allow" / "connected"), downloads the
+  phone app if it's missing, then runs the full `--everything` scan with live steps and shows one result screen:
+  what to look at, what it fixed, what to do on the phone, what waits for your OK. Wi-Fi option with a simple form.
+  Honest: an offline run says "Couldn't fully check", never "No known spyware found".
+- 117. **Phone main screen rebuilt for beginners:** verdict, Phone only / Phone + PC, auto-remove choice, then ONE
+  big PROTECT ME button; then only what needs you. Tools are big tiles; settings, minor findings and the report are
+  folded away. A PC-scan alert and the evidence buttons (save/share report) are never hidden in a fold.
+- 118. **Text from the phone can't fake results:** account names and app labels are written by other apps, so any
+  newline in them is flattened. A spyware-made account name can no longer pose as "done: removed spyware", a "FAILED"
+  fix, or "uninstall Pegasaurus" on the PC result screen. The Windows app trusts setup messages only during setup and
+  fix results only after the verdict. Four rounds of fresh bug hunters checked this wave.

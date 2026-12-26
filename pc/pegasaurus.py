@@ -513,10 +513,17 @@ def update_indicators(offline=False):
 
 # ------------------------------------------------------------------ checks --
 
+def flat(text):
+    """Collapse every run of whitespace (newlines included) into one space."""
+    return " ".join(str(text).split())
+
+
 class Finding:
     def __init__(self, num, title, status, plain, details=None, fixes=None, known=False):
-        self.num, self.title, self.status, self.plain = num, title, status, plain
-        self.details = details or []
+        # text from the phone (account names, app labels) is written by other apps: a newline in it must never start a
+        # line of its own, where it could pass for a "done:"/"FAILED" line or a new finding in report.txt
+        self.num, self.title, self.status, self.plain = num, flat(title), status, flat(plain)
+        self.details = [flat(d) for d in (details or [])]
         self.fixes = fixes or []  # list of Fix
         self.known = known  # True when this matches KNOWN spyware or malware (drives the headline verdict)
         self.lists_missing = False  # True when this check could only use the small built-in list (no downloaded lists)
@@ -524,7 +531,7 @@ class Finding:
 
 class Fix:
     def __init__(self, label, commands, undo, safe, warning=None, pkg=None, app=None, prepare=None):
-        self.label, self.commands, self.undo, self.safe, self.warning = label, commands, undo, safe, warning
+        self.label, self.commands, self.undo, self.safe, self.warning = flat(label), commands, undo, safe, warning
         # prepare(adb) -> (commands, undo), worked out right before the fix runs (from the phone's state at that
         # moment), or None when there is nothing left to change
         self.prepare = prepare
@@ -1998,6 +2005,7 @@ def _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remo
             ready = fx.prepare(adb)
             if ready is None:
                 say(f"  already done, nothing to change: {fx.label}")
+                fx.result = "done"
                 continue
             fx.commands, fx.undo = ready
         for i, cmd in enumerate(fx.commands):
@@ -2021,10 +2029,20 @@ def _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remo
                 break
         else:
             say(c(f"  done: {fx.label}", "32"))
+            fx.result = "done"
             undo += fx.undo
 
 def _after_fixes(scanner, outdir, undo, everything, over_wifi):
     adb = scanner.adb
+    # findings whose every fix went through, for the Windows app's result screen (report.txt was written before fixing)
+    try:
+        import json
+        outdir.mkdir(parents=True, exist_ok=True)
+        (outdir / "fixed.json").write_text(json.dumps(
+            [f.title for f in scanner.findings if f.fixes and all(getattr(x, "result", "") == "done" for x in f.fixes)]),
+            "utf-8")
+    except OSError:
+        pass
     manual = [f for f in scanner.findings if f.status in ("bad", "warn") and not f.fixes]
     if manual:
         say(c("\nThese need you to do something on the phone (they can't be changed over USB):", "1"))

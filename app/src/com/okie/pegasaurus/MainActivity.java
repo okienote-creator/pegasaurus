@@ -152,41 +152,58 @@ public class MainActivity extends Activity {
         content.addView(exit);
     }
 
+    /** Folded sections the person opened, kept open across re-renders. */
+    private static final java.util.Set<String> opened = new java.util.HashSet<>();
+
+    /**
+     * Main screen, simplest first: the verdict, ONE big button, then only what needs the person. Tools are big tiles;
+     * settings, minor findings and the report are folded away so a beginner never has to scroll past them.
+     */
     private void render(ScanResult r) {
         content.removeAllViews();
         addQuickExit();
         tripwireCard();
 
-        // verdict
+        // 1. verdict
         LinearLayout v = card(r.verdict.color);
-        TextView head = text(r.verdict.headline, 22, true);
+        TextView head = text(r.verdict.headline, 24, true);
         head.setTextColor(Color.WHITE);
         v.addView(head);
-        TextView score = text("Security score " + r.score + "/100", 34, true);
-        score.setTextColor(Color.WHITE);
-        v.addView(score);
         TextView sum = text(r.summary, 15, false);
         sum.setTextColor(Color.WHITE);
         v.addView(sum);
-        TextView meta = text("Scanned " + Report.when(r.at) + " · " + r.appCount + " installed apps · "
-                + r.highCount + " act now · " + r.mediumCount + " check · " + r.lowCount + " review", 12, false);
+        TextView meta = text("Checked " + Report.when(r.at) + " · " + r.appCount + " apps · score " + r.score + "/100", 12, false);
         meta.setTextColor(0xDDFFFFFF);
         meta.setPadding(0, dp(6), 0, 0);
         v.addView(meta);
         content.addView(v);
 
+        // 2. the choices first (core design: toggles before the button), then the one button
+        boolean pcMode = Prefs.pcMode(this);
+        LinearLayout mode = row();
+        mode.addView(button((pcMode ? "" : "✓ ") + "Phone only", x -> { Prefs.setPcMode(this, false); render(last); }),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        mode.addView(button((pcMode ? "✓ " : "") + "Phone + PC", x -> {
+                    Prefs.setPcMode(this, true); opened.add("settings"); render(last); }),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        content.addView(mode);
         content.addView(autoRemoveCard());
         Button big = new Button(this);
-        big.setText("🛡  PROTECT ME — do everything");
-        big.setTextSize(19);
+        big.setText("🛡  PROTECT ME");
+        big.setTextSize(22);
         big.setAllCaps(false);
+        big.setTypeface(Typeface.DEFAULT_BOLD);
         big.setTextColor(Color.WHITE);
         big.getBackground().setTint(0xFF1565C0);
-        big.setPadding(dp(8), dp(18), dp(8), dp(18));
+        big.setPadding(dp(8), dp(22), dp(8), dp(22));
         big.setOnClickListener(x -> protectAll());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.setMargins(0, dp(4), 0, dp(4));
+        blp.setMargins(0, dp(8), 0, 0);
         content.addView(big, blp);
+        TextView bh = text("One tap: checks every app, file and setting, and fixes what it safely can.", 13, false);
+        bh.setGravity(Gravity.CENTER);
+        bh.setPadding(0, dp(4), 0, dp(6));
+        content.addView(bh);
         if (protectReport != null) {
             LinearLayout pc = card(0xFF2E7D32);
             TextView pt = text("Protect me finished", 17, true);
@@ -198,30 +215,7 @@ public class MainActivity extends Activity {
             content.addView(pc);
         }
 
-        content.addView(modeCard());
-
-        LinearLayout toolRow = row();
-        toolRow.addView(button("📡 Find trackers", x -> startActivity(new Intent(this, TrackerActivity.class))));
-        toolRow.addView(button("🔗 Is this link safe?", x -> startActivity(new Intent(this, LinkCheckActivity.class))));
-        content.addView(toolRow);
-        LinearLayout tools2 = row();
-        tools2.addView(button("🛡 Elite protection", x -> startActivity(new Intent(this, EliteActivity.class))));
-        tools2.addView(button("⚡ Zero-click shields", x -> startActivity(new Intent(this, ZeroClickActivity.class))));
-        content.addView(tools2);
-        LinearLayout tools3 = row();
-        tools3.addView(button("✉ Check my email", x -> startActivity(new Intent(this, MailActivity.class))));
-        tools3.addView(button("💜 Safety plan", x -> startActivity(new Intent(this, SafetyActivity.class))));
-        content.addView(tools3);
-
-        LinearLayout row = row();
-        row.addView(button("Scan again", x -> scan()));
-        Map<String, String> safe = Fixer.safeFixesIn(r);
-        if (Prefs.pcMode(this)) safe.remove(Fixer.ADB_WIFI_OFF);   // the PC scan needs wireless debugging
-        if (Fixer.canFix(this) && !safe.isEmpty()) row.addView(button("Fix all (" + safe.size() + ")", x -> fixAll(safe)));
-        row.addView(button("SIM & number lock", x -> startActivity(new Intent(this, SimActivity.class))));
-        row.addView(button("Checklist", x -> startActivity(new Intent(this, ChecklistActivity.class))));
-        content.addView(scrollRow(row));
-
+        // 3. danger first
         if (r.verdict == Model.Verdict.THREAT) {
             LinearLayout s = card(0xFF4E342E);
             TextView st = text("Before you remove it", 17, true);
@@ -234,32 +228,158 @@ public class MainActivity extends Activity {
             sr.addView(button("Open stopstalkerware.org", x -> open(Scanner.web("https://stopstalkerware.org/"))));
             sr.addView(button("Open thehotline.org", x -> open(Scanner.web("https://www.thehotline.org/"))));
             s.addView(scrollRow(sr));
+            LinearLayout ev = row();
+            ev.addView(button("Save report (evidence)", x -> save()));
+            ev.addView(button("Share report", x -> share(r)));
+            s.addView(scrollRow(ev));
             content.addView(s);
         }
+        org.json.JSONObject pcr = PcResult.load(this);
+        String pcs = pcr == null ? "" : pcr.optString("status");
+        String pcAt = pcr == null ? "" : pcr.optString("at");
+        android.content.SharedPreferences sp = getSharedPreferences("pegasaurus", MODE_PRIVATE);
+        // the PC scan's result must never hide behind a fold. Only results that arrived from adb are trusted here: an
+        // old Downloads file ("legacy") could have been written by any app, so it stays in Settings with its warning.
+        boolean pcAlert = pcr != null && !pcr.optBoolean("legacy") && ("bad".equals(pcs) || "warn".equals(pcs))
+                && !pcAt.equals(sp.getString("pc_seen_at", null));
+        if (pcAlert) {
+            String pv0 = pcr.optString("verdict");
+            LinearLayout pa = card("bad".equals(pcs) ? 0xFFC62828 : 0xFFEF6C00);
+            TextView pt = text("bad".equals(pcs) ? "Your PC scan found something serious"
+                    : pv0.startsWith("Pegasaurus couldn't fully check") ? "Your PC scan couldn't fully check"
+                    : "Your PC scan has things to check", 17, true);
+            pt.setTextColor(Color.WHITE);
+            pa.addView(pt);
+            TextView pv = text(pcAt + " · " + pv0, 14, false);
+            pv.setTextColor(Color.WHITE);
+            pa.addView(pv);
+            org.json.JSONArray fs = pcr.optJSONArray("findings");
+            if (fs != null) for (int i = 0; i < Math.min(fs.length(), 10); i++) {
+                org.json.JSONObject f = fs.optJSONObject(i);
+                if (f == null) continue;
+                TextView ft = text(("bad".equals(f.optString("status")) ? "‼ " : "! ") + f.optString("title") + ": "
+                        + f.optString("plain"), 13, false);
+                ft.setTextColor(Color.WHITE);
+                pa.addView(ft);
+            }
+            pa.addView(text("Some of these may already be fixed: the PC fixes settings after it sends this.", 12, false));
+            ((TextView) pa.getChildAt(pa.getChildCount() - 1)).setTextColor(Color.WHITE);
+            LinearLayout pb = row();
+            pb.addView(button("See everything", x -> { opened.add("settings"); render(last); }));
+            pb.addView(button("Got it", x -> { sp.edit().putString("pc_seen_at", pcAt).apply(); render(last); }));
+            pa.addView(scrollRow(pb));
+            content.addView(pa);
+        }
 
-        fixItForMeCard();
-        fileScanCard();
-        backgroundCard();
+        // 4. only what needs the person
+        int needs = pcAlert ? 1 : 0;
+        for (Finding f : r.findings) if (f.sev == Sev.HIGH || f.sev == Sev.MEDIUM) needs++;
+        if (needs == 0) {
+            LinearLayout ok = card(-1);
+            ok.addView(text("✓ Nothing needs you right now", 17, true));
+            ok.addView(text("Tap PROTECT ME any time, or let always-on protection keep watch.", 13, false));
+            content.addView(ok);
+        }
+        section(r, Sev.HIGH, "DO THIS NOW");
+        section(r, Sev.MEDIUM, "PLEASE CHECK");
 
-        section(r, Sev.HIGH, "ACT NOW");
-        section(r, Sev.MEDIUM, "CHECK THESE");
-        section(r, Sev.LOW, "FOR YOUR REVIEW");
-        section(r, Sev.INFO, "FOR YOUR INFORMATION");
+        // 5. tools as big tiles
+        content.addView(label("TOOLS"));
+        tiles(new String[]{"📡", "Find hidden trackers", "🔗", "Is this link safe?", "💜", "Safety plan",
+                        "📶", "SIM & number lock"},
+                new Runnable[]{() -> startActivity(new Intent(this, TrackerActivity.class)),
+                        () -> startActivity(new Intent(this, LinkCheckActivity.class)),
+                        () -> startActivity(new Intent(this, SafetyActivity.class)),
+                        () -> startActivity(new Intent(this, SimActivity.class))});
 
-        LinearLayout tools = row();
-        tools.addView(button("Share report", x -> share(r)));
-        tools.addView(button("Save report", x -> save()));
-        tools.addView(button("Update threat list", x -> updateThreats()));
-        content.addView(label("REPORT & THREAT LIST"));
-        content.addView(scrollRow(tools));
-        TextView tl = text(r.threatListInfo, 13, false);
-        tl.setPadding(dp(4), 0, dp(4), dp(8));
-        content.addView(tl);
+        // 6. everything else, folded
+        fold("tools", "More tools", "Email check, zero-click shields, elite mode, checklist", () -> {
+            Map<String, String> safe = Fixer.safeFixesIn(r);
+            if (Prefs.pcMode(this)) safe.remove(Fixer.ADB_WIFI_OFF);   // the PC scan needs wireless debugging
+            boolean fixAll = Fixer.canFix(this) && !safe.isEmpty();
+            tiles(new String[]{"✉", "Check my email", "⚡", "Zero-click shields", "🛡", "Elite protection",
+                            "✅", "Checklist", "🔄", "Scan again", "🛠", fixAll ? "Fix all (" + safe.size() + ")" : Fixer.canFix(this) ? "Save report" : "Turn on Fix it for me"},
+                    new Runnable[]{() -> startActivity(new Intent(this, MailActivity.class)),
+                            () -> startActivity(new Intent(this, ZeroClickActivity.class)),
+                            () -> startActivity(new Intent(this, EliteActivity.class)),
+                            () -> startActivity(new Intent(this, ChecklistActivity.class)),
+                            this::scan,
+                            () -> { if (fixAll) fixAll(safe); else if (Fixer.canFix(this)) save();
+                                    else { opened.add("settings"); render(last); } }});
+        });
+        fold("settings", "Settings", (Fixer.canFix(this) ? "Fix it for me: on" : "Fix it for me: off")
+                + " · Auto remove: " + (Prefs.autoRemove(this) ? "on" : "off")
+                + " · " + (Prefs.pcMode(this) ? "Phone + PC" : "Phone only"), () -> {
+            content.addView(modeCard());
+            fixItForMeCard();
+            fileScanCard();
+            backgroundCard();
+        });
+        int minor = 0;
+        for (Finding f : r.findings) if (f.sev == Sev.LOW || f.sev == Sev.INFO) minor++;
+        if (minor > 0) fold("minor", "Other things the scan noticed (" + minor + ")", "Nothing urgent. For your review.", () -> {
+            section(r, Sev.LOW, "FOR YOUR REVIEW");
+            section(r, Sev.INFO, "FOR YOUR INFORMATION");
+        });
+        fold("report", "Report, history and undo", "Share or save the report, undo a change, see past scans", () -> {
+            LinearLayout tools = row();
+            tools.addView(button("Share report", x -> share(r)));
+            tools.addView(button("Save report", x -> save()));
+            tools.addView(button("Update threat list", x -> updateThreats()));
+            content.addView(scrollRow(tools));
+            TextView tl = text(r.threatListInfo, 13, false);
+            tl.setPadding(dp(4), 0, dp(4), dp(8));
+            content.addView(tl);
+            undoCard();
+            historyCard();
+            listCard("WHAT THIS SCAN CHECKED", r.checked);
+            listCard("WHAT NO PHONE SCAN CAN SEE", r.limits);
+        });
+    }
 
-        undoCard();
-        historyCard();
-        listCard("WHAT THIS SCAN CHECKED", r.checked);
-        listCard("WHAT NO PHONE SCAN CAN SEE", r.limits);
+    /** Big two-per-row tiles: icons[i*2] is the emoji, icons[i*2+1] the words. */
+    private void tiles(String[] icons, Runnable[] go) {
+        LinearLayout r = null;
+        for (int i = 0; i < go.length; i++) {
+            if (i % 2 == 0) { r = row(); content.addView(r); }
+            Button b = button(icons[i * 2] + "\n" + icons[i * 2 + 1], null);
+            final Runnable g = go[i];
+            b.setOnClickListener(x -> g.run());
+            b.setTextSize(15);
+            b.setMinHeight(dp(84));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            r.addView(b, lp);
+        }
+        if (go.length % 2 == 1) {   // keep the last tile half width
+            View pad = new View(this);
+            r.addView(pad, new LinearLayout.LayoutParams(0, 1, 1));
+        }
+    }
+
+    /** A folded section: one tappable line; its content is built only into its own box. */
+    private void fold(String key, String title, String sub, Runnable fill) {
+        boolean open = opened.contains(key);
+        LinearLayout h = card(-1);
+        TextView t = text((open ? "▾  " : "▸  ") + title, 16, true);
+        h.addView(t);
+        TextView st = text(sub, 12, false);
+        st.setTextColor(dark ? 0xFFAAAAAA : 0xFF757575);
+        h.addView(st);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setVisibility(open ? View.VISIBLE : View.GONE);
+        LinearLayout saved = content;
+        content = box;
+        try { fill.run(); } finally { content = saved; }
+        h.setOnClickListener(x -> {
+            boolean show = box.getVisibility() != View.VISIBLE;
+            box.setVisibility(show ? View.VISIBLE : View.GONE);
+            t.setText((show ? "▾  " : "▸  ") + title);
+            if (show) opened.add(key); else opened.remove(key);
+        });
+        content.addView(h);
+        content.addView(box);
     }
 
     private void section(ScanResult r, Sev sev, String title) {
@@ -349,7 +469,7 @@ public class MainActivity extends Activity {
                 ? "Checks every file in your storage: apps or programs disguised as photos and documents, spyware "
                 + "installer files (even renamed), and photos with a program hidden inside. Everything stays on this phone."
                 : "Last file scan: " + Report.when(lastFiles.at) + " · " + lastFiles.files + " files, "
-                + lastFiles.photos + " photos. Results are in the lists below.", 14, false));
+                + lastFiles.photos + " photos. Anything it found is shown with the other results on this screen.", 14, false));
         LinearLayout r = row();
         if (FileScanner.hasAccess(this)) {
             r.addView(button(lastFiles == null ? "Scan all files" : "Scan files again", x -> scanFiles()));
@@ -655,6 +775,9 @@ public class MainActivity extends Activity {
             c.addView(ready);
             Button guide = button("Show me how (2 minutes)", x -> startActivity(new Intent(this, PcSetupActivity.class)));
             c.addView(guide);
+            c.addView(text("On a Windows computer: download Pegasaurus from github.com/okienote-creator/pegasaurus "
+                    + "(green Code button > Download ZIP), open the pc folder, double-click Pegasaurus.bat and press "
+                    + "PROTECT MY PHONE. It does everything for you. Or type this command:", 13, false));
             String cmd = "py pegasaurus.py --everything" + (Prefs.autoRemove(this) ? " --auto-remove" : "");
             TextView code = text(cmd, 14, true);
             code.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -665,37 +788,37 @@ public class MainActivity extends Activity {
                         .setPrimaryClip(android.content.ClipData.newPlainText("cmd", cmd));
                 toast("Copied");
             }));
-            org.json.JSONObject pcr = PcResult.load(this);
-            if (pcr == null) {
-                c.addView(text("No PC scan yet. Results show up here automatically after you run it.", 13, false));
-            } else {
-                String st = pcr.optString("status");
-                // Results arrive by a broadcast only adb can send, stored privately. An old Downloads file ("legacy") could
-                // have been written by any app: a clean one of those is shown in grey with a warning.
-                LinearLayout res = card("bad".equals(st) ? 0xFFC62828 : "warn".equals(st) ? 0xFFEF6C00 : 0xFF546E7A);
-                TextView rt = text("Last PC scan · " + pcr.optString("at"), 15, true);
-                rt.setTextColor(Color.WHITE);
-                res.addView(rt);
-                TextView rv = text(pcr.optString("verdict"), 14, false);
-                rv.setTextColor(Color.WHITE);
-                res.addView(rv);
-                if (pcr.optBoolean("legacy") && !"bad".equals(st) && !"warn".equals(st)) {
-                    TextView nv = text("This result came from a file in Downloads, which other apps can write. Trust it only if you ran "
-                            + "the PC scan yourself just now.", 12, false);
-                    nv.setTextColor(Color.WHITE);
-                    res.addView(nv);
-                }
-                org.json.JSONArray fs = pcr.optJSONArray("findings");
-                if (fs != null) for (int i = 0; i < Math.min(fs.length(), 25); i++) {
-                    org.json.JSONObject f = fs.optJSONObject(i);
-                    if (f == null) continue;
-                    TextView ft = text(("bad".equals(f.optString("status")) ? "‼ " : "! ") + f.optString("title") + ": "
-                            + f.optString("plain"), 13, false);
-                    ft.setTextColor(Color.WHITE);
-                    res.addView(ft);
-                }
-                c.addView(res);
+        }
+        org.json.JSONObject pcr = PcResult.load(this);
+        if (pcr == null) {
+            c.addView(text("No PC scan yet. Results show up here automatically after you run it.", 13, false));
+        } else {
+            String st = pcr.optString("status");
+            // Results arrive by a broadcast only adb can send, stored privately. An old Downloads file ("legacy") could
+            // have been written by any app: a clean one of those is shown in grey with a warning.
+            LinearLayout res = card("bad".equals(st) ? 0xFFC62828 : "warn".equals(st) ? 0xFFEF6C00 : 0xFF546E7A);
+            TextView rt = text("Last PC scan · " + pcr.optString("at"), 15, true);
+            rt.setTextColor(Color.WHITE);
+            res.addView(rt);
+            TextView rv = text(pcr.optString("verdict"), 14, false);
+            rv.setTextColor(Color.WHITE);
+            res.addView(rv);
+            if (pcr.optBoolean("legacy") && !"bad".equals(st) && !"warn".equals(st)) {
+                TextView nv = text("This result came from a file in Downloads, which other apps can write. Trust it only if you ran "
+                        + "the PC scan yourself just now.", 12, false);
+                nv.setTextColor(Color.WHITE);
+                res.addView(nv);
             }
+            org.json.JSONArray fs = pcr.optJSONArray("findings");
+            if (fs != null) for (int i = 0; i < Math.min(fs.length(), 25); i++) {
+                org.json.JSONObject f = fs.optJSONObject(i);
+                if (f == null) continue;
+                TextView ft = text(("bad".equals(f.optString("status")) ? "‼ " : "! ") + f.optString("title") + ": "
+                        + f.optString("plain"), 13, false);
+                ft.setTextColor(Color.WHITE);
+                res.addView(ft);
+            }
+            c.addView(res);
         }
         return c;
     }
@@ -705,7 +828,7 @@ public class MainActivity extends Activity {
         boolean on = Prefs.autoRemove(this);
         LinearLayout c = card(on ? 0xFFB71C1C : 0xFF37474F);
         LinearLayout top = row();
-        TextView t = text("Step 1 — choose first:  Remove threats automatically", 16, true);
+        TextView t = text("Remove threats automatically", 16, true);
         t.setTextColor(Color.WHITE);
         top.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         Switch sw = new Switch(this);
@@ -721,7 +844,7 @@ public class MainActivity extends Activity {
                 13, false);
         d.setTextColor(Color.WHITE);
         c.addView(d);
-        TextView step2 = text("Step 2 — press the big button below.", 13, true);
+        TextView step2 = text("Then press the big button below.", 13, true);
         step2.setTextColor(0xDDFFFFFF);
         step2.setPadding(0, dp(6), 0, 0);
         c.addView(step2);

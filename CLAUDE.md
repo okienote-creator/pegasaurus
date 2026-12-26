@@ -52,5 +52,7 @@ Focus now: the phone side. The PC companion comes after.
 Bug-hunt method that works: every round covers the WHOLE app (new code breaks old code), and compares checks and fixes with AOSP source
 (raw.githubusercontent.com/aosp-mirror/...; android.googlesource.com is blocked here) to catch checks that silently can't work and
 fixes that report "done" but change nothing on Android 12-16. A daily research task looks for new threats.
-Next: GitHub Release with APK and SHA-256 (rules/rules.json feed is live), real-phone test, merge the older v1.0 Windows scanner into pc/.
+Release v2.0 is published (GitHub Releases). First real-phone PC scan done (wave 8). The Windows app is pc/Pegasaurus.bat ->
+pc/Pegasaurus-App.pyw (runs pegasaurus.py --everything). Next: test the new phone main screen and the Windows app on the
+real phone, then publish v2.1.
 Never put the owner's personal details (device, school, schedule, other accounts) into this public repository.
