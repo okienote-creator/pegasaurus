@@ -1,5 +1,19 @@
 # Pegasaurus PC scan: start here
 
+## Easiest way (Windows): no typing
+1. On github.com/okienote-creator/pegasaurus, press the green **Code** button, then **Download ZIP**. Open the ZIP and
+   choose **Extract all**.
+2. Turn on USB debugging on the phone (steps below, or tap "How do I turn on USB debugging?" in the app).
+3. Open the **pc** folder and double-click **Pegasaurus.bat**. If Python isn't installed, it installs it for you (one
+   time).
+4. Plug in the phone, tap **Allow** on it, and press **PROTECT MY PHONE**. Pegasaurus installs its phone app, turns on
+   "Fix it for me", downloads the newest spyware lists, checks everything, runs the deep search and fixes risky
+   settings. You get one screen with the result, what it fixed and what's left for you.
+
+No cable? Press **"No cable? Use Wi-Fi"** in the app and type the numbers your phone shows.
+
+## Or step by step (any computer)
+
 **It's simple: about 2 minutes, one time.** You're flipping two switches that come with every Android phone. It's not hacking, it doesn't void your warranty, and you can switch it all back off afterwards.
 
 ## On the phone

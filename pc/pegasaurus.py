@@ -75,9 +75,10 @@ SUSPICIOUS_WORDS = re.compile(
 
 # ---------------------------------------------------------------- terminal --
 
-if os.name == "nt":
+# sys.stdout is None when imported from a windowless program (the Windows app, pythonw)
+USE_COLOR = bool(sys.stdout) and sys.stdout.isatty()
+if os.name == "nt" and USE_COLOR:
     os.system("")  # turn on ANSI colours in Windows 10+ consoles
-USE_COLOR = sys.stdout.isatty()
 
 
 def c(text, code):
