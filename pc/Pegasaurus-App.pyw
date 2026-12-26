@@ -6,6 +6,7 @@ installs the Pegasaurus phone app, turns on its "Fix it for me", downloads the n
 and the deep search, and fixes risky settings. It runs pegasaurus.py (next to this file) underneath, so the checks are
 exactly the same as the command line version.
 """
+import json
 import os
 import queue
 import re
@@ -57,7 +58,11 @@ STEPS = [
     ("checks", "Check apps, settings and permissions", ("Running ",)),
     ("deep", "Deep search of Android's own records (2-10 minutes)", ("Deep scan:",)),
     ("fix", "Fix risky settings for you", ("=== Fixing ===", "Nothing to fix automatically", "Auto-remove is ON")),
+    ("helpers", "Helpers open and read the settings pages for you", ("Helpers: checking",)),
 ]
+SAFETY = ("Think about your safety first.\n\nIf someone you know put this app on your phone, they may notice when it stops "
+          "working. If that person could hurt you, choose No and get free, private help first: thehotline.org, "
+          "1-800-799-7233, or stopstalkerware.org.\n\nEvidence is saved before anything is changed.\n\nGo ahead?")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -95,6 +100,8 @@ class App(tk.Tk):
         self.report_dir = None
         self.verdict = None
         self.auto_remove = tk.BooleanVar(value=False)
+        self.replace_old, self.busy = False, False
+        self.cards, self.card_rows, self.queue_ids, self.bulk = {}, {}, [], None
         self.wifi = None   # (pair address, code, connect address) when scanning over Wi-Fi
         style = ttk.Style(self)
         try:
@@ -113,6 +120,8 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ helpers
     def on_close(self):
+        if self.busy and not messagebox.askyesno("Pegasaurus", "A fix is still being made on the phone. Close anyway?"):
+            return
         if self.scanning and self.proc and self.proc.poll() is None:
             if not messagebox.askyesno("Pegasaurus", "A scan is still running. Stop it and close Pegasaurus?\n\n"
                                                      "Any setting already changed stays changed (the undo file in "
@@ -307,6 +316,9 @@ class App(tk.Tk):
     def start(self):
         if self.scanning:
             return
+        if self.busy:
+            messagebox.showinfo("Pegasaurus", "Still finishing the last fix. Try again in a moment.")
+            return
         if self.phone_state in ("starting", "preparing"):
             messagebox.showinfo("Pegasaurus", "Still setting up the connection tools. Try again in a moment.")
             self.wifi = None
@@ -354,6 +366,9 @@ class App(tk.Tk):
             cmd += ["--setup", str(apk)]
         if self.auto_remove.get():
             cmd.append("--auto-remove")
+        if self.replace_old:
+            cmd.append("--replace-old")
+            self.replace_old = False
         stdin_text = ""
         if self.wifi:
             cmd.append("--wireless")
@@ -486,6 +501,8 @@ class App(tk.Tk):
                     self.on_line(val[0])
                 elif kind == "done":
                     self.finish(val[0])
+                elif kind == "acted":
+                    self.acted(*val[0])
         except queue.Empty:
             pass
         self.after(150, self.pump)
@@ -503,19 +520,23 @@ class App(tk.Tk):
         findings = read_report(self.report_dir) if self.report_dir else []
         fixed_titles = set()
         try:
-            import json
             fixed_titles = set(json.loads((self.report_dir / "fixed.json").read_text("utf-8")))
         except Exception:
             pass
         for f in findings:   # report.txt was written before fixing: a check whose fixes all went through is done
             if f["status"] == "WARN" and f["title"] in fixed_titles:
                 f["status"] = "FIXED"
+        review = read_review(self.report_dir)
+        self.cards = {x["id"]: x for x in review["cards"]}
+        self.card_rows, self.queue_ids, self.bulk, self.count_cards = {}, [], None, False
+        self.handled = set()
+        covered = set(review["covered"]) | set(review["carded"]) | set(review["kept_titles"])
         states = dict(getattr(self, "state", {}))
         names = {k: t for k, t, _ in STEPS}
         problems = []
         if self.old_app:
-            problems.append("An old Pegasaurus (version 1.0) is on the phone and has to be removed first. On the phone, "
-                            "hold the Pegasaurus icon > Uninstall, then press Scan again.")
+            problems.append("An old Pegasaurus (version 1.0) is on the phone and has to be replaced first. Press "
+                            "\"Replace it and scan again\" below.")
         for k, v in states.items():
             if v == "failed":
                 problems.append(f"Didn't work: {names[k]}. Press \"Show details\" next time to see why.")
@@ -533,8 +554,10 @@ class App(tk.Tk):
             color, icon, head = RED, "!", "The scan didn't finish"
             text = scan_problem(self.lines)
         else:
-            bad = any(f["status"] == "BAD" for f in findings) or "FOUND" in self.verdict
-            warn = any(f["status"] == "WARN" for f in findings) or bool(problems)
+            left = [f for f in findings if f["title"] not in covered]   # the rest are judged by their cards
+            bad = (any(f["status"] == "BAD" for f in left) or "FOUND" in self.verdict
+                   or any(x["level"] == "BAD" for x in review["cards"]))
+            warn = any(f["status"] == "WARN" for f in left) or bool(problems) or bool(review["cards"])
             if self.verdict.startswith("Pegasaurus couldn't fully check"):
                 color, icon, head = (RED if bad else ORANGE), "!", "Couldn't fully check for known spyware"
             elif bad:
@@ -544,6 +567,17 @@ class App(tk.Tk):
             else:
                 color, icon, head = GREEN, "✓", "No known spyware found"
             text = self.verdict
+            # a finding no button can fix (like changed system software) keeps its full warning up here
+            stuck = review["known"] or any(f["status"] == "BAD" for f in left) or text.startswith(
+                "Pegasaurus couldn't fully check")
+            self.count_cards = bool(review["cards"]) and not stuck
+            if self.count_cards:
+                k = len(review["cards"])
+                text = f"{k} thing{'s need' if k > 1 else ' needs'} your OK. Press a button on each card and it's done for you."
+            elif review["kept"] and not (bad or warn):
+                text = "The only things worth a look are ones you already said are yours."
+            elif review["covered"] and not (bad or warn):
+                text = "Only lower-risk notes this time. They're listed below."
         top = tk.Frame(self, bg=color)
         top.pack(fill="x")
         row = tk.Frame(top, bg=color)
@@ -553,8 +587,9 @@ class App(tk.Tk):
         col.pack(side="left", fill="x", expand=True)
         tk.Label(col, text=head, font=(FONT, 18, "bold"), fg="white", bg=color, anchor="w",
                  justify="left", wraplength=600).pack(anchor="w")
-        tk.Label(col, text=text, font=(FONT, 11), fg="white", bg=color, anchor="w", justify="left",
-                 wraplength=600).pack(anchor="w")
+        self.head_text = tk.Label(col, text=text, font=(FONT, 11), fg="white", bg=color, anchor="w", justify="left",
+                                  wraplength=600)
+        self.head_text.pack(anchor="w")
 
         fixed = [m.group(1) for m in (re.match(r"\s*done: (.+)", l) for l in after) if m]
         decide = [m.group(1) for m in (re.match(r"\s*skipped \(needs your decision[^)]*\): (.+)", l)
@@ -592,9 +627,16 @@ class App(tk.Tk):
             c.pack(fill="x", padx=24, pady=5)
             for l in problems[:20]:
                 self.label(c, "✗  " + l, 10, wraplength=640).pack(anchor="w", padx=14, pady=2)
+            if self.old_app:
+                self.big_button(c, "Replace it and scan again", self.replace_and_scan, size=11).pack(
+                    anchor="w", padx=14, pady=4)
             tk.Frame(c, bg=CARD, height=6).pack()
+        self.show_cards(inner, review)
         fixed += [f["title"] for f in findings if f["status"] == "FIXED"]
-        todo = [f for f in findings if f["status"] in ("BAD", "WARN")]
+        todo = [f for f in findings if f["status"] in ("BAD", "WARN") and f["title"] not in covered]
+        noted = [f for f in findings if f["status"] in ("BAD", "WARN") and f["title"] in review["covered"]]
+        if covered or review["cards"]:   # the cards replace these two lists
+            by_hand, decide = [], []
         if todo:
             self.label(inner, "What to look at", 15, True).pack(anchor="w", padx=24, pady=(14, 2))
             for f in todo:
@@ -631,6 +673,21 @@ class App(tk.Tk):
                 for l in items[:30]:
                     self.label(c, "→  " + l, 10, wraplength=640).pack(anchor="w", padx=14, pady=2)
                 tk.Frame(c, bg=CARD, height=6).pack()
+        if review["notes"]:
+            self.label(inner, "What the helpers checked for you", 15, True).pack(anchor="w", padx=24, pady=(14, 2))
+            c = tk.Frame(inner, bg=CARD, highlightbackground="#dde2ec", highlightthickness=1)
+            c.pack(fill="x", padx=24, pady=5)
+            for st, l in review["notes"]:
+                self.label(c, ("✓  " if st == "ok" else "–  ") + l, 10, wraplength=640).pack(anchor="w", padx=14, pady=2)
+            tk.Frame(c, bg=CARD, height=6).pack()
+        if review["kept"]:
+            self.label(inner, "You said these are yours", 15, True).pack(anchor="w", padx=24, pady=(14, 2))
+            self.label(inner, ", ".join(review["kept"]), 10, color=SOFT, wraplength=660).pack(anchor="w", padx=24)
+        if noted:
+            self.label(inner, "Lower-risk notes", 15, True).pack(anchor="w", padx=24, pady=(14, 2))
+            self.label(inner, "Apps on these lists that looked risky have a card above. The rest are in the full report: "
+                              + ", ".join(f"{f['title']} ({len(f['details'])})" for f in noted), 10, color=SOFT,
+                       wraplength=660).pack(anchor="w", padx=24)
         good = [f for f in findings if f["status"] == "OK"]
         if good:
             self.label(inner, f"{len(good)} checks passed", 15, True).pack(anchor="w", padx=24, pady=(14, 2))
@@ -638,6 +695,157 @@ class App(tk.Tk):
                        wraplength=660).pack(anchor="w", padx=24)
         self.label(inner, "When you're done: turn off USB debugging (Settings > Developer options).", 11,
                    color=INK).pack(anchor="w", padx=24, pady=(16, 18))
+
+
+    # ------------------------------------------------- cards: one problem, a few buttons, done for you
+    def replace_and_scan(self):
+        self.replace_old = True
+        self.start()
+        if not self.scanning:
+            self.replace_old = False
+
+    def show_cards(self, inner, review):
+        if not review["cards"]:
+            return
+        self.label(inner, "Needs your OK", 15, True).pack(anchor="w", padx=24, pady=(14, 2))
+        self.label(inner, "Press a button and Pegasaurus does it for you. It saves evidence first, makes the change, then "
+                          "checks that it worked.", 10, color=SOFT, wraplength=660).pack(anchor="w", padx=24)
+        self.bulk_ids = [x["id"] for x in review["cards"] if x["kind"] == "app" and not x["safety"]]
+        if len(self.bulk_ids) > 1:
+            self.bulk = self.big_button(inner, f"Take away the powers of all {len(self.bulk_ids)} apps", self.do_all, size=12)
+            self.bulk.pack(anchor="w", padx=24, pady=(8, 2))
+        for cd in review["cards"]:
+            red = cd["level"] == "BAD"
+            c = tk.Frame(inner, bg=CARD, highlightbackground=RED if red else ORANGE, highlightthickness=1)
+            c.pack(fill="x", padx=24, pady=5)
+            h = tk.Frame(c, bg=CARD)
+            h.pack(fill="x", padx=14, pady=(10, 0))
+            tk.Label(h, text=" Serious " if red else " Check ", font=(FONT, 9, "bold"), fg="white",
+                     bg=RED if red else ORANGE).pack(side="left")
+            self.label(h, "  " + cd["title"], 12, True, wraplength=540).pack(side="left")
+            if cd["pkg"] and cd["pkg"] != cd["title"]:
+                self.label(c, cd["pkg"], 9, color=SOFT).pack(anchor="w", padx=14)
+            for r in cd["reasons"][:8]:
+                self.label(c, "•  " + r[:300], 10, wraplength=630).pack(anchor="w", padx=20)
+            row = tk.Frame(c, bg=CARD)
+            row.pack(fill="x", padx=14, pady=(8, 2))
+            bs = []
+            if cd["trust"]:
+                bs.append(self.big_button(row, cd["keep"], lambda i=cd["id"]: self.press(i, "keep"), color=GREEN, size=10))
+            for n, b in enumerate(cd["buttons"]):
+                color = "#4b5563" if b["act"] == "open" else BLUE
+                bs.append(self.big_button(row, b["label"], lambda i=cd["id"], n=n: self.press(i, n), color=color, size=10))
+            for i, w in enumerate(bs):   # two on a row, so long labels always fit
+                w.config(padx=12, pady=6)
+                w.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 8), pady=3)
+            msg = self.label(c, "", 10, True, wraplength=640)
+            undo = self.link(c, "Put it back the way it was", lambda i=cd["id"]: self.press(i, "undo"))
+            tk.Frame(c, bg=CARD, height=8).pack(side="bottom")
+            self.card_rows[cd["id"]] = {"row": row, "msg": msg, "undo": undo, "btns": bs}
+
+    def do_all(self):
+        if self.busy:
+            return
+        if messagebox.askyesno("Pegasaurus", f"Take away the risky powers (reading texts, screen, notifications, "
+                               f"microphone, background location...) of these {len(self.bulk_ids)} apps?\n\nThe apps stay "
+                               "installed, but some features may stop working. Evidence is saved first and each one "
+                               "can be put back."):
+            ids = [i for i in self.bulk_ids if i not in self.handled]
+            self.queue_ids = ids[1:]
+            if ids:
+                self.press(ids[0], 0)
+
+    def press(self, cid, what):
+        """what: a button number, "keep" or "undo"."""
+        if self.busy or self.scanning:
+            return
+        cd = self.cards[cid]
+        if isinstance(what, int):
+            b = cd["buttons"][what]
+            if b["act"] in ("restrict", "disable") and cd["safety"]:
+                if not messagebox.askyesno("Pegasaurus", SAFETY, icon="warning", default="no"):
+                    return
+            elif b["act"] == "disable" and not messagebox.askyesno(
+                    "Pegasaurus", f"Switch off {cd['title']}?\n\nIt stops working completely. A copy is saved as evidence "
+                                  "first, nothing is deleted, and you can put it back."):
+                return
+            elif b["confirm"] and not messagebox.askyesno("Pegasaurus", b["confirm"]):
+                return
+        self.set_busy(True)
+        r = self.card_rows[cid]
+        r["msg"].config(text="Working on it… keep the phone plugged in.", fg=SOFT)
+        r["msg"].pack(anchor="w", padx=14, pady=(2, 0))
+        do = f"{cid}:{what}" if isinstance(what, int) else f"{what}:{cid}"
+        threading.Thread(target=self.run_do, args=(cid, what, do, self.report_dir), daemon=True).start()
+
+    def run_do(self, cid, what, do, report):
+        cmd = [python_exe(), "-u", str(SCANNER), "--do", do, "--report", str(report)]
+        if self.adb:
+            cmd += ["--adb", str(self.adb)]
+        res = {"ok": False, "msg": "It didn't answer. Check the cable and try again."}
+        try:
+            p = subprocess.run(cmd, cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, timeout=1800,
+                               env=dict(os.environ, PYTHONIOENCODING="utf-8"), **hidden())
+            for l in p.stdout.decode("utf-8", "replace").splitlines():
+                if l.startswith("RESULT: "):
+                    res = json.loads(l[8:])
+        except Exception as e:
+            res["msg"] = f"It couldn't run ({e})."
+        self.q.put(("acted", (cid, what, res)))
+
+    def set_busy(self, on):
+        self.busy = on
+        for r in self.card_rows.values():
+            for b in r["btns"]:
+                if b.winfo_exists():
+                    b.config(state="disabled" if on else "normal")
+        if getattr(self, "bulk", None) and self.bulk.winfo_exists():
+            self.bulk.config(state="disabled" if on else "normal")
+
+    def acted(self, cid, what, res):
+        r = self.card_rows.get(cid)
+        if not r or not r["msg"].winfo_exists():   # another screen is showing now
+            self.busy = False
+            return
+        self.set_busy(False)
+        r["msg"].config(text=("✓  " if res["ok"] else "✗  ") + res["msg"], fg=GREEN if res["ok"] else RED)
+        act = self.cards[cid]["buttons"][what]["act"] if isinstance(what, int) else what
+        if res["ok"] and act == "undo":
+            self.handled.discard(cid)
+            for b in r["btns"]:
+                b.grid()
+            r["row"].pack(fill="x", padx=14, pady=(8, 2), before=r["msg"])
+        elif res["ok"] and act == "restrict":   # the app is still on: "Switch it off" stays within reach
+            off = [n for n, b in enumerate(self.cards[cid]["buttons"]) if b["act"] == "disable"]
+            skip = len(r["btns"]) - len(self.cards[cid]["buttons"])
+            for n, b in enumerate(r["btns"]):
+                if n - skip not in off:
+                    b.grid_remove()
+            if self.cards[cid]["trust"]:   # known spyware that's still running isn't dealt with
+                self.handled.add(cid)
+        elif res["ok"] and act not in ("open", "save_files"):
+            self.handled.add(cid)
+            r["row"].pack_forget()   # done: only the result (and the way back) stays
+        if res.get("undo"):
+            r["undo"].pack(anchor="w", padx=14)
+        else:
+            r["undo"].pack_forget()
+        if self.count_cards and self.head_text.winfo_exists():
+            k = len(set(self.card_rows) - self.handled)
+            self.head_text.config(text=f"{k} thing{'s' if k > 1 else ''} still need{'' if k > 1 else 's'} your OK." if k else
+                                  "You've dealt with everything on this list. Scan again to double-check.")
+        if self.queue_ids:
+            self.press(self.queue_ids.pop(0), 0)
+
+
+def read_review(folder):
+    """The result cards (review.json). Empty when the scan didn't get that far."""
+    empty = {"cards": [], "covered": [], "carded": [], "kept": [], "kept_titles": [], "notes": [], "known": False}
+    try:
+        return {**empty, **json.loads((folder / "review.json").read_text("utf-8"))}
+    except Exception:
+        return empty
 
 
 def read_report(folder):
@@ -666,6 +874,8 @@ def scan_problem(lines):
         return "The phone wasn't found. Check the cable, unlock the phone, tap Allow, then press Scan again."
     if "Pairing didn't work" in text or "Couldn't connect" in text:
         return "The Wi-Fi connection didn't work. Check the numbers on the phone and try again."
+    if "Couldn't read the phone's app list" in text:
+        return "The phone stopped answering. Unlock it, plug it in again, then press Scan again."
     if "More than one phone" in text:
         return "More than one phone is plugged in. Unplug the others and try again."
     last = next((l.strip() for l in reversed(lines) if l.strip()), "")

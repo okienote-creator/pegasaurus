@@ -10,6 +10,10 @@
    "Fix it for me", downloads the newest spyware lists, checks everything, runs the deep search and fixes risky
    settings. You get one screen with the result, what it fixed and what's left for you.
 
+5. Anything that needs your OK gets a card with buttons: **It's mine, keep it**, **Take away its powers**, **Switch it
+   off**. Press one and it's done for you: evidence is saved first, then it makes the change and checks it worked. You
+   can put it back. For the few things only you can change, like your PIN, it opens the right page on the phone.
+
 No cable? Press **"No cable? Use Wi-Fi"** in the app and type the numbers your phone shows.
 
 ## Or step by step (any computer)

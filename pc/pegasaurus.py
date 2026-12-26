@@ -140,6 +140,10 @@ def find_adb(user_path=None):
     return str(local)
 
 
+class PhoneLost(Exception):
+    """The phone didn't answer, so nothing can be said about it (never read silence as "it's gone")."""
+
+
 class ADB:
     def __init__(self, path, serial=None):
         self.path, self.serial = path, serial
@@ -164,6 +168,14 @@ class ADB:
     def run(self, *args, timeout=120):
         return self.run_full(*args, timeout=timeout)[0]
 
+    def raw(self, *args, timeout=60):
+        """Run adb and return its output as bytes (screenshots). b"" when it fails."""
+        cmd = [self.path] + (["-s", self.serial] if self.serial else []) + list(args)
+        try:
+            return subprocess.run(cmd, capture_output=True, timeout=timeout).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return b""
+
     def sh(self, command, timeout=120):
         return self.run("shell", command, timeout=timeout).strip()
 
@@ -176,6 +188,20 @@ class ADB:
         """True when connected over Wi-Fi (ip:port, or an mDNS name like adb-XXXX._adb-tls-connect._tcp)."""
         s = self.serial or ""
         return ":" in s or "._adb-tls-connect." in s
+
+    def read(self, command, timeout=120):
+        """Like sh(), but a command that didn't run raises instead of looking like an empty answer."""
+        out, err, rc = self.sh_full(command, timeout=timeout)
+        if rc != 0:
+            raise PhoneLost(flat(err or out or "no answer"))
+        return out
+
+    def packages(self, opts=""):
+        """'pm list packages'. Android 13-14 refuse the whole list when another profile (work, Secure Folder) blocks
+        the computer; then ask for the main profile alone."""
+        cmd = f"pm list packages {opts}".strip()
+        out = self.sh(cmd)
+        return out if "package:" in out else self.sh(cmd + " --user 0")
 
     def setting(self, ns, key):
         v = self.sh(f"settings get {ns} {key}")
@@ -661,7 +687,7 @@ def acc_remover(pkg):
         if not gone:
             return None
         keep = ":".join(y for y in cur if y.split("/")[0] != pkg) or "null"
-        return [f"settings put secure enabled_accessibility_services '{keep}'"], [acc_readd_cmd(y) for y in gone]
+        return [f"settings put secure enabled_accessibility_services {sh_quote(keep)}"], [acc_readd_cmd(y) for y in gone]
     return prepare
 
 
@@ -685,7 +711,7 @@ class Scanner:
         self.props = dict(re.findall(r"^\[([^\]]+)\]: \[([^\]]*)\]", a.sh("getprop"), re.M))
         say("Listing apps...")
         self.third = {}
-        for line in a.sh("pm list packages -3 -i -U").splitlines():
+        for line in a.packages("-3 -i -U").splitlines():
             m = re.match(r"package:(\S+)\s+(?:uid:(\d+))?\s*installer=(\S+)", line.replace("  ", " "))
             if not m:
                 m2 = re.match(r"package:(\S+)", line)
@@ -694,15 +720,19 @@ class Scanner:
                 continue
             self.third[m.group(1)] = {"installer": m.group(3), "uid": m.group(2)}
         self.uid2pkg = {}
-        for line in a.sh("pm list packages -U").splitlines():
+        for line in a.packages("-U").splitlines():
             m = re.match(r"package:(\S+)\s+uid:(\d+)", line)
             if m:
                 self.uid2pkg.setdefault(m.group(2), m.group(1))
-        self.all_pkgs = set(re.findall(r"package:(\S+)", a.sh("pm list packages")))
-        self.disabled = set(re.findall(r"package:(\S+)", a.sh("pm list packages -d")))
+        self.all_pkgs = set(re.findall(r"package:(\S+)", a.packages()))
+        if not self.all_pkgs:   # every phone has apps: an empty list means the phone didn't answer, not "clean"
+            say("Couldn't read the phone's app list, so nothing can be checked. Unlock the phone, plug it in again and "
+                "scan again.")
+            sys.exit(2)
+        self.disabled = set(re.findall(r"package:(\S+)", a.sh("pm list packages -d --user 0")))
         # where each downloaded app's file lives (package:/data/app/.../base.apk=com.example)
         self.apk_paths = {m.group(2): m.group(1) for m in
-                          re.finditer(r"^package:(\S+)=([A-Za-z0-9_.]+)\s*$", a.sh("pm list packages -f -3"), re.M)}
+                          re.finditer(r"^package:(\S+)=([A-Za-z0-9_.]+)\s*$", a.packages("-f -3"), re.M)}
         launcher = a.sh("cmd package query-activities --brief -a android.intent.action.MAIN "
                         "-c android.intent.category.LAUNCHER")
         self.launcher = set(re.findall(r"^\s*([A-Za-z0-9_.]+)/", launcher, re.M))
@@ -1099,8 +1129,8 @@ class Scanner:
                  "These apps see every notification (messages, codes from your bank). Fine for a "
                  "smartwatch app; suspicious otherwise." if sus_nl else "No downloaded app reads your notifications.",
                  sus_nl, fixes=[Fix(f"Stop {x.split('/')[0]} reading notifications",
-                                    [f"cmd notification disallow_listener {x}"],
-                                    [f"cmd notification allow_listener {x}"], False) for x in sus_nl])
+                                    [f"cmd notification disallow_listener {shlex.quote(x)}"],
+                                    [f"cmd notification allow_listener {shlex.quote(x)}"], False) for x in sus_nl])
 
         # 27 Default SMS
         sms = a.setting("secure", "sms_default_application")
@@ -1551,7 +1581,7 @@ class Scanner:
         Read-only: only dumpsys / pm list, each with a time limit; a failed command is just skipped."""
         a = self.adb
         ids = self.iocs.get("app:id", {})
-        system = set(re.findall(r"package:(\S+)", a.sh("pm list packages -s", timeout=60)))
+        system = set(re.findall(r"package:(\S+)", a.packages("-s")))
         seen, dropbox, read = {}, "", []
         for cmd, where in self.TRACE_SOURCES:
             try:
@@ -1782,7 +1812,7 @@ def push_results_to_phone(scanner, outdir, v_status, v_text):
     text = json.dumps(data, indent=1)
     (outdir / "pc-scan.json").write_text(text, "utf-8")
     adb = scanner.adb
-    if APP_PKG not in adb.sh(f"pm list packages {APP_PKG}"):
+    if APP_PKG not in adb.sh(f"pm list packages --user 0 {APP_PKG}"):
         say("The Pegasaurus app isn't on the phone, so the results stay on this computer only.")
         return False
     b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
@@ -2113,7 +2143,7 @@ def setup_phone_app(args):
             say("The Pegasaurus already on this phone is an older version (1.0) made with a different signing key, so "
                 "Android won't update it. It has to be uninstalled first. This is your own Pegasaurus app, not "
                 "spyware. Its trusted-app list and checklist ticks will be reset.")
-            if not ask("Uninstall the old Pegasaurus now, then install the new one?"):
+            if not getattr(args, "replace_old", False) and not ask("Uninstall the old Pegasaurus now, then install the new one?"):
                 say("Nothing was changed. To do it yourself: uninstall Pegasaurus on the phone, then run this again.")
                 return
             o, e, rc = adb.run_full("uninstall", APP_PKG, timeout=120)
@@ -2128,7 +2158,7 @@ def setup_phone_app(args):
             say("On the phone, allow 'Install via USB' if asked (Developer options), then try again.")
             return
         say(c("Installed.", "32"))
-    elif APP_PKG not in adb.sh(f"pm list packages {APP_PKG}"):
+    elif APP_PKG not in adb.sh(f"pm list packages --user 0 {APP_PKG}"):
         say(f"{apk} not found and the app isn't on the phone. Pass the APK path: --setup path/to/Pegasaurus-2.0.apk")
         return
     out, err, rc = adb.sh_full(f"pm grant {APP_PKG} android.permission.WRITE_SECURE_SETTINGS")
@@ -2139,6 +2169,590 @@ def setup_phone_app(args):
     say(c("Fix it for me is ON. Pegasaurus can now change security settings on the phone by itself.", "32"))
     adb.sh(f"monkey -p {APP_PKG} -c android.intent.category.LAUNCHER 1")
     say("Pegasaurus is opening on the phone. When you're done, tap 'Fix it for me' on 'USB debugging is on'.")
+
+
+# --------------------------------------------------------------- helpers --
+# "Do it for me": helpers open and read the phone's own settings pages, then every problem becomes ONE card with
+# buttons (review.json). The Windows app shows the cards; each button runs  --do CARD:BUTTON --report FOLDER.
+# Every action: record what's there now -> change it -> read it back to prove it worked -> log it, with an undo.
+
+TRUSTED = HERE / "trusted.json"
+PKG_OK = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+")
+PAGE_WAIT = 2.5
+PAGES = {   # tried in order: the exact page first, then the nearest one every phone has
+    "play_protect": ["-n com.google.android.gms/.security.settings.VerifyAppsSettingsActivity"],
+    "update": ["-a android.settings.SYSTEM_UPDATE_SETTINGS", "-a android.settings.DEVICE_INFO_SETTINGS"],
+    "sim": ["-a android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS", "-a android.settings.WIRELESS_SETTINGS"],
+    "accounts": ["-a android.settings.SYNC_SETTINGS", "-a android.settings.SETTINGS"],
+    "admins": ["-n com.android.settings/.DeviceAdminSettings", "-a android.settings.SECURITY_SETTINGS"],
+    "lock": ["-a android.app.action.SET_NEW_PASSWORD", "-a android.settings.SECURITY_SETTINGS"],
+    "vpn": ["-a android.settings.VPN_SETTINGS", "-a android.settings.WIRELESS_SETTINGS"],
+    "users": ["-a android.settings.USER_SETTINGS", "-a android.settings.SETTINGS"],
+    "linked": ["-a android.settings.BLUETOOTH_SETTINGS"],
+    "forwarding": ["-a android.intent.action.DIAL -d tel:%23%2321%23"],
+    "app": ["-a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{}"],
+}
+# findings that only list apps: their apps are judged together, one card per app
+APP_TITLES = {
+    "Apps from outside the official stores", "Device administrator apps", "Apps that can read your screen",
+    "Apps that read your notifications", "Apps allowed to install other apps", "Apps that track which apps you use",
+    "Apps with suspicious names", "Riskiest apps overall", "Apps that let someone view or control the screen",
+    "Monitoring apps (family locators, parental controls)",
+} | {f"Apps allowed to use {x}" for x in ("your text messages", "your call history", "your location in the background")}
+CARD_WEIGHTS = {"KNOWN": 100, "monitoring app": 10, "accessibility": 5, "device administrator": 5, "no icon": 4,
+                "system app": 5, "remote control": 5, "outside the official": 3, "notifications": 3, "suspicious name": 3,
+                "install other apps": 2, "text messages": 2, "call history": 2, "which apps": 2, "microphone": 1,
+                "location": 1, "draw over": 1}
+
+
+def open_page(adb, page, arg=""):
+    """Open one of the phone's own settings pages. Opening changes nothing."""
+    for how in PAGES[page]:
+        out, err, rc = adb.sh_full("am start " + how.format(arg), timeout=30)
+        if not failed(out, err, rc):
+            return True
+    return False
+
+
+def screen_text(adb):
+    """Every text on the phone's screen, plus the raw layout. ([], "") when it can't be read."""
+    f = "/sdcard/pegasaurus-screen.xml"
+    adb.sh(f"rm -f {f}; uiautomator dump {f}", timeout=40)
+    xml = adb.sh(f"cat {f}; rm -f {f}", timeout=30)
+    if "<hierarchy" not in xml:
+        return [], ""
+    seen = []
+    for t in re.findall(r'(?:text|content-desc)="([^"]+)"', xml):
+        t = flat(html.unescape(t))
+        if t and t not in seen:
+            seen.append(t)
+    return seen, xml
+
+
+def visit(adb, outdir, name, page, arg="", scroll=0):
+    """Go to a settings page, save a screenshot and its text as evidence, and return (texts, layout)."""
+    if not open_page(adb, page, arg):
+        return [], ""
+    time.sleep(PAGE_WAIT)
+    folder = outdir / "evidence" / "settings-pages"
+    texts, first = [], ""
+    for i in range(scroll + 1):
+        cur, xml = screen_text(adb)
+        first = first or xml
+        new = [t for t in cur if t not in texts]
+        if i and not new:
+            break
+        texts += new
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            png = adb.raw("exec-out", "screencap", "-p")
+            if png[:4] == b"\x89PNG":
+                (folder / f"{name}{'-' + str(i + 1) if i else ''}.png").write_bytes(png)
+        except OSError:
+            pass
+        if i < scroll:
+            if 'package="com.android.settings"' not in xml:   # only ever scroll inside Settings itself
+                break
+            adb.sh("input swipe 500 1300 500 600 500")
+            time.sleep(1)
+    try:
+        (folder / f"{name}.txt").write_text("\n".join(texts) + "\n", "utf-8")
+    except OSError:
+        pass
+    return texts, first
+
+
+def sim_records(isub):
+    """[(name, slot, is_esim)] from 'dumpsys isub'. Slot -1 = a line that isn't in the phone now, only remembered."""
+    parts = re.split(r"(?<![A-Za-z])id=(\d+)", isub)
+    out = {}
+    for sid, body in zip(parts[1::2], parts[2::2]):
+        slot = re.search(r"simSlotIndex=(-?\d+)", body)
+        if not slot or sid in out:
+            continue
+        val = lambda k: (re.search(rf"\b{k}=(.*?)(?=,?\s+\w+=|[\]}}\n]|$)", body) or [None, ""])[1].strip()
+        name = val("carrierName") or val("displayName")
+        out[sid] = (flat(name) if name not in ("", "null") else "", int(slot.group(1)),
+                    re.search(r"isEmbedded=(?:true|1)\b", body) is not None)
+    return list(out.values())
+
+
+def phone_locked(adb):
+    return re.search(r"KeyguardShowing=true", adb.sh("dumpsys activity activities", timeout=60)) is not None
+
+
+def run_helpers(scanner, outdir, cards):
+    """Read-only. Looks up by itself what the report used to ask the person to look up. Returns [(status, text)]."""
+    adb, notes = scanner.adb, []
+    say("\nHelpers: checking the phone's settings pages for you. Don't touch the phone for a minute...")
+    # installer files in storage: compare each with the spyware fingerprints
+    apks = [l for l in adb.sh("find /sdcard/ -maxdepth 4 -iname '*.apk' 2>/dev/null").splitlines() if l.startswith("/")]
+    if apks:
+        known, read = [], 0
+        for x in apks[:300]:
+            h = adb.sh(f"sha256sum {sh_quote(x)}", timeout=120).split()
+            if h and re.fullmatch(r"[0-9a-fA-F]{64}", h[0]):
+                read += 1
+                fam = scanner.iocs["file:hashes.sha256"].get(h[0].lower())
+                if fam:
+                    known.append(f"{flat(x)}  ->  {fam}")
+        if known:
+            cards.append(card("files", "BAD", "Known spyware installer files in your storage", known,
+                              [btn("save_files", "Save copies as evidence", "/sdcard")]))
+        elif not full_lists(scanner.iocs):
+            notes.append(("skip", f"{read} app installer file(s) in your storage: couldn't fully check them, the "
+                                  "spyware lists weren't downloaded."))
+        elif read < len(apks):
+            notes.append(("skip", f"Could only read {read} of {len(apks)} app installer file(s) in your storage. No known "
+                                  "spyware in those; the rest are unchecked."))
+        else:
+            notes.append(("ok", f"Checked all {read} app installer file(s) in your storage: no known spyware."))
+    # SIMs
+    sims = sim_records(adb.sh("dumpsys isub"))
+    live = [s for s in sims if s[1] >= 0]
+    old = len(sims) - len(live)
+    if live:
+        names = [f"{n or 'A line with no name'} ({'eSIM' if e else 'SIM card'}, in use now)" for n, _, e in live]
+        if len(live) > 1:
+            cards.append(card("sims", "WARN", "More than one phone line is active", names,
+                              [btn("open", "Show me on the phone", "sim")], trust="sims:" + "|".join(sorted(names)),
+                              keep="Yes, all mine"))
+        else:
+            notes.append(("ok", f"One phone line is active: {names[0]}."))
+        if old:
+            notes.append(("ok", f"{old} old SIM record(s) are remembered by the phone but not in use. That's normal "
+                                "after changing SIMs."))
+    adb.sh("input keyevent KEYCODE_WAKEUP")
+    if phone_locked(adb):
+        say("  The phone is locked, so the settings pages were skipped. Unlock it and scan again for those.")
+        notes.append(("skip", "The phone was locked, so its settings pages couldn't be opened. Unlock it and scan again."))
+        return notes
+    say("  Play Protect...")
+    _, xml = visit(adb, outdir, "play-protect", "play_protect")
+    # only text that really comes from Google's own page counts, not whatever else is on the screen
+    nodes = [x for x in re.findall(r"<node [^>]*>", xml)
+             if re.search(r'package="com\.(?:google\.android\.gms|android\.vending)"', x)]
+    texts = [flat(html.unescape(m)) for x in nodes for m in re.findall(r'(?:\btext|content-desc)="([^"]+)"', x)]
+    t = " ".join(texts).lower()
+    if re.search(r"play protect is (?:turned )?off|scanning is (?:turned )?off|turn on play protect", t):
+        cards.append(card("play_protect", "WARN", "Play Protect is switched off",
+                          ["Google's own app scanner isn't checking your apps."],
+                          [btn("open", "Open it so I can turn it on", "play_protect")]))
+    elif "no harmful apps found" in t:
+        notes.append(("ok", "Opened Play Protect: it says no harmful apps found."))
+    elif re.search(r"(?<!no )harmful apps? (?:was |were )?(?:found|detected|blocked)|\b[1-9]\d* harmful app", t):
+        cards.append(card("play_protect", "BAD", "Play Protect may have found a harmful app", texts[:8],
+                          [btn("open", "Show me on the phone", "play_protect")]))
+    else:
+        notes.append(("skip", "Couldn't read Play Protect's page."))
+    if live:
+        say("  SIM manager...")
+        visit(adb, outdir, "sim-manager", "sim", scroll=1)
+    for cd in [x for x in cards if x["kind"] == "app"][:20]:
+        say(f"  App page: {cd['pkg']}")
+        _, xml = visit(adb, outdir, "app-" + cd["pkg"], "app", cd["pkg"])
+        for node in re.findall(r"<node [^>]*>", xml):
+            if "id/entity_header_title" in node:
+                m = re.search(r'\btext="([^"]+)"', node)
+                if m:
+                    cd["title"] = flat(html.unescape(m.group(1)))[:60]
+    adb.sh("input keyevent KEYCODE_HOME")
+    say("  Helpers finished.")
+    return notes
+
+
+def btn(act, label, arg="", confirm=""):
+    return {"act": act, "label": label, "arg": arg, "confirm": confirm}
+
+
+def card(cid, level, title, reasons, buttons, trust=None, keep="It's mine, keep it", kind="other", pkg=""):
+    return {"id": cid, "level": level, "title": flat(title), "reasons": [flat(r) for r in reasons],
+            "buttons": buttons, "trust": trust, "keep": keep, "kind": kind, "pkg": pkg, "safety": False}
+
+
+def load_json(path, default):
+    try:
+        return json.loads(Path(path).read_text("utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def phone_id(adb):
+    import hashlib
+    return hashlib.sha256(("peg" + adb.sh("getprop ro.serialno")).encode()).hexdigest()[:16]
+
+
+def build_cards(scanner, own_sha=None):
+    """One card per app or problem that needs a person's OK, worst first. Returns (cards, covered finding titles)."""
+    s, adb, cards = scanner, scanner.adb, []
+    off = set(re.findall(r"package:(\S+)", adb.sh("pm list packages -d --user 0")))
+    flags = {k: set(v) for k, v in s.app_flags.items()}
+    for k in s.REMOTE_APPS:
+        if k in s.all_pkgs:
+            flags.setdefault(k, set()).add("is a remote control / screen sharing app")
+    ranked = []
+    for pkg, why in flags.items():
+        if pkg in off or not PKG_OK.fullmatch(pkg):
+            continue
+        # the Pegasaurus this program just installed (same file, byte for byte)
+        if pkg == APP_PKG and own_sha and (s.pkginfo.get(pkg) or {}).get("sha256") == own_sha:
+            continue
+        score = sum(w for k, w in CARD_WEIGHTS.items() if any(k in r for r in why))
+        from_store = s.third.get(pkg, {}).get("installer") in OFFICIAL_STORES
+        if score >= (5 if from_store else 3):
+            ranked.append((score, pkg, why))
+    for score, pkg, why in sorted(ranked, key=lambda x: (-x[0], x[1])):
+        known = any("KNOWN" in r for r in why)
+        watch = any("monitoring app" in r for r in why)
+        bs = [btn("restrict", "Take away its powers", pkg), btn("disable", "Switch it off", pkg)]
+        if any("device administrator" in r for r in why):
+            bs.append(btn("open", "Open device admins", "admins"))
+        bs.append(btn("open", "Show me on the phone", "app:" + pkg))
+        first = (s.pkginfo.get(pkg) or {}).get("first", "")
+        lasting = sorted(r for r in why if "30 days" not in r)   # a new power later on asks again
+        c_ = card("app-" + pkg, "BAD" if known or (score >= 10 and not watch) else "WARN", pkg, sorted(why), bs,
+                  trust=None if known else f"app:{pkg}|{first}|" + "|".join(lasting), kind="app", pkg=pkg)
+        # someone may have planted it: always give the safety warning, and never include it in "all apps"
+        c_["safety"] = known or watch or c_["level"] == "BAD" or any("remote control" in r for r in why)
+        cards.append(c_)
+    n = {f.title: f for f in s.findings if f.status in ("bad", "warn")}
+
+    def other(title, buttons, trust=False, keep="It's mine, keep it", reasons=None):
+        f = n.get(title)
+        if f:
+            cards.append(card(re.sub(r"\W+", "-", title.lower()), f.status.upper(), title,
+                              reasons or ([f.plain] + f.details[:8]), buttons,
+                              # the key holds what was found, so a DIFFERENT proxy or account asks again
+                              trust=(title + ":" + f.plain + "|" + "|".join(f.details)) if trust and not f.known
+                              else None, keep=keep))
+    other("Security updates", [btn("open", "Open the update page", "update")])
+    other("Screen lock", [btn("open", "Open screen lock setup", "lock")])
+    other("Internet proxy", [btn("proxy_off", "Remove the proxy")], trust=True, keep="My work set this up")
+    vpn = n.get("VPN")
+    other("VPN", [btn("open", "Show me on the phone", "vpn")], keep="It's my VPN",
+          trust=bool(vpn) and not any(d.endswith("VPN app: None") for d in vpn.details))
+    other("Security apps switched off", [btn("enable_security", "Switch them back on")])
+    other("Call forwarding", [btn("open", "Open the phone app with the off code (##21#), I'll press call", "forwarding")])
+    other("Accounts signed in on this phone", [btn("open", "One isn't mine: open accounts", "accounts")], trust=True,
+          keep="Yes, all mine")
+    other("Extra user accounts or work profiles", [btn("open", "Show me on the phone", "users")], trust=True)
+    other("Texts and calls copied to another device", [btn("open", "Show me on the phone", "linked")], trust=True,
+          keep="They're my devices")
+    other("Hidden temporary folder", [btn("save_files", "Save copies as evidence", "/data/local/tmp")])
+    other("Malware files in the hidden temp folder", [btn("save_files", "Save copies as evidence", "/data/local/tmp")])
+    wd = n.get("Wireless debugging")
+    if wd and any(re.search(r"tcp port=[1-9]", d) for d in wd.details):
+        other("Wireless debugging", [btn("reboot", "Restart the phone for me",
+                                         confirm="This restarts the phone now. Continue?")])
+    # an app list is only folded away when every app on it was judged above
+    judged = all(PKG_OK.fullmatch(k) for k in flags)
+    covered = [f.title for f in s.findings if not f.known and f.status in ("bad", "warn") and
+               ((f.title in APP_TITLES and judged) or f.title == "App installer files in your storage")]
+    return cards, covered
+
+
+def write_review(scanner, outdir, args):
+    own = None
+    try:
+        import hashlib
+        if args.setup and Path(args.setup).exists():
+            own = hashlib.sha256(Path(args.setup).read_bytes()).hexdigest()
+    except OSError:
+        pass
+    cards, covered = build_cards(scanner, own)
+    pid = phone_id(scanner.adb)
+    mine = set(load_json(TRUSTED, {}).get(pid, []))
+    kept = [x for x in cards if x["trust"] and x["trust"] in mine]
+    cards = [x for x in cards if x not in kept]
+    # settings that were just fixed need no card. Never judged by an app's own name: apps choose their names. An open
+    # network port stays until the phone restarts, even after its switch was fixed.
+    fixed = set(load_json(outdir / "fixed.json", []))
+    cards = [x for x in cards if x["kind"] == "app" or x["title"] not in fixed
+             or any(b["act"] == "reboot" for b in x["buttons"])]
+    notes = run_helpers(scanner, outdir, cards)
+    cards = [x for x in cards if not (x["trust"] and x["trust"] in mine)]
+    cards.sort(key=lambda x: x["level"] != "BAD")
+    known = any(f.known and f.status == "bad" for f in scanner.findings)
+    outdir.mkdir(parents=True, exist_ok=True)
+    (outdir / "review.json").write_text(json.dumps(
+        {"phone": pid, "serial": scanner.adb.serial, "cards": cards, "covered": covered, "known": known,
+         "carded": [x["title"] for x in cards if x["kind"] == "other"],
+         "kept": [x["title"] for x in kept], "kept_titles": [x["title"] for x in kept if x["kind"] == "other"], "notes": notes, "done": {}}, indent=1), "utf-8")
+    if cards:
+        say(f"\n{len(cards)} thing(s) need your OK. The Windows app shows a button for each one.")
+
+
+def evidence_log(outdir, lines):
+    outdir.mkdir(parents=True, exist_ok=True)
+    with open(outdir / "evidence-log.txt", "a", encoding="utf-8") as f:
+        f.write(f"[{dt.datetime.now().astimezone().isoformat(timespec='seconds')}]\n" +
+                "".join(f"  {flat(x)}\n" for x in lines) + "\n")
+
+
+def fingerprint(folder):
+    """sha256 of every evidence file, so anyone can prove later that a copy wasn't changed."""
+    import hashlib
+    out = []
+    for p in sorted(Path(folder).rglob("*")) if Path(folder).exists() else []:
+        if p.is_file():
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+            out.append(f"saved {p.name}  sha256 {h.hexdigest()}")
+    return out
+
+
+def granted_by_user(dump):
+    """{user number: {granted permissions}} from 'dumpsys package'. Profiles (work, Secure Folder) have their own
+    numbers; apps that share an id list theirs again under "Shared users:"."""
+    out, user = {}, 0
+    for line in dump.splitlines():
+        m = re.match(r"\s*User (\d+):", line)
+        if m:
+            user = int(m.group(1))
+        elif re.match(r"\S|\s*(?:SharedUser|Package) \[", line):
+            user = 0
+        m = re.match(r"\s*(android\.permission\.[A-Z_]+): granted=true", line)
+        if m:
+            out.setdefault(user, set()).add(m.group(1))
+    return out
+
+
+def app_powers(adb, pkg):
+    """What this app can do right now for the phone's main user. Raises PhoneLost when the phone doesn't answer."""
+    dump = adb.read(f"dumpsys package {pkg}")
+    if f"Package [{pkg}]" not in dump:
+        raise PhoneLost("the app's details couldn't be read")
+    by = granted_by_user(dump)
+    every = [p for ps in DANGEROUS.values() for p in ps]
+    ops = parse_appops(adb.read(f"appops get {pkg}"))
+
+    def comps(key):
+        v = adb.read(f"settings get secure {key}")
+        return [x for x in v.split(":") if x.split("/")[0] == pkg and "/" in x]
+    return {"perms": [p for p in every if p in by.get(0, ())],
+            "ops": [o for o in ("REQUEST_INSTALL_PACKAGES", "SYSTEM_ALERT_WINDOW", "GET_USAGE_STATS")
+                    if ops.get(o) == "allow"],
+            "acc": comps("enabled_accessibility_services"), "nls": comps("enabled_notification_listeners"),
+            "modes": ops, "elsewhere": any(p in v for u, v in by.items() if u for p in every),
+            "copies": bool(re.search(r"^\s*User [1-9]\d*:.*installed=true", dump, re.M)),
+            "admin": bool(re.search(rf"(?:^\s+|ComponentInfo\{{){re.escape(pkg)}/", adb.read("dumpsys device_policy"),
+                                    re.M))}
+
+
+def powers_left(p):
+    return ([x.split(".")[-1] for x in p["perms"]] + p["ops"] + ["screen reading"] * len(p["acc"])
+            + ["notifications"] * len(p["nls"]))
+
+
+def save_details(adb, pkg, outdir):
+    d = outdir / "evidence" / pkg
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "app-details.txt").write_text(adb.sh(f"dumpsys package {pkg}"), "utf-8")
+    (d / "app-powers.txt").write_text(adb.sh(f"appops get {pkg}"), "utf-8")
+    return d
+
+
+def do_action(adb, outdir, b):
+    """Run one button. Returns (ok, plain message, undo commands)."""
+    act, arg = b["act"], b["arg"]
+    if act in ("restrict", "disable") and not PKG_OK.fullmatch(arg):
+        return False, "That app name doesn't look right, so nothing was done.", []
+    if act == "open":
+        page, _, pkg = arg.partition(":")
+        if page not in PAGES or (pkg and not PKG_OK.fullmatch(pkg)):
+            return False, "Unknown page.", []
+        if open_page(adb, page, pkg):
+            return True, "It's open on your phone now.", []
+        return False, "The phone wouldn't open that page.", []
+    if act == "restrict":
+        save_details(adb, arg, outdir)
+        now = app_powers(adb, arg)
+        steps, undo = [], []
+        if now["acc"]:
+            ready = acc_remover(arg)(adb)
+            if ready:
+                steps.append((ready[0][0], ready[1]))
+        for x in now["nls"]:
+            steps.append((f"cmd notification disallow_listener {shlex.quote(x)}",
+                          [f"cmd notification allow_listener {shlex.quote(x)}"]))
+        for o in now["ops"]:
+            ready = appop_fix("", arg, o, now["modes"]).prepare(adb)
+            if ready:
+                steps.append((ready[0][0], ready[1]))
+        for p in now["perms"]:
+            steps.append((f"pm revoke --user 0 {arg} {p}", [f"pm grant --user 0 {arg} {p}"]))
+        # written down before the first change, so even a crash or a pulled cable can't lose the way back
+        evidence_log(outdir, [f"before: {arg} can use: " + (", ".join(powers_left(now)) or "nothing special")] +
+                     [f"accessibility: {x}" for x in now["acc"]] + [f"notifications: {x}" for x in now["nls"]] +
+                     [f"way back: {x}" for _, back in steps for x in back])
+        for cmd, back in steps:
+            if not failed(*adb.sh_full(cmd)):
+                undo.extend(back)
+        n = len(powers_left(now))
+        try:
+            for i in range(3):   # Android saves some of these a moment later
+                after = app_powers(adb, arg)
+                left = powers_left(after)
+                if not left:
+                    break
+                time.sleep(1)
+        except PhoneLost:
+            return False, ("The phone stopped answering, so this couldn't be checked. Plug it in, unlock it and press the "
+                           "button again."), undo
+        more = ""
+        if after["admin"]:
+            more += " It's still a device admin: press \"Open device admins\" and turn it off there."
+        if after["elsewhere"]:
+            more += (" A copy in another profile (work profile or Secure Folder) still has powers. Remove it there.")
+        elif after["copies"]:
+            more += " There's also a copy in another profile (work profile or Secure Folder) that wasn't checked."
+        if left:
+            return False, (f"Took away {max(n - len(left), 0)} of {n}. Android wouldn't let go of: " + ", ".join(left)
+                           + ". You can switch the app off instead." + more), undo
+        if more:
+            return False, (f"Took away {n} power(s)." if n else "Nothing else to take away here.") + more, undo
+        if not n:
+            return False, "Nothing to take away, but the app is still on. Press \"Switch it off\" to stop it.", []
+        return True, f"Took away {n} power(s) and checked they're gone.", undo
+    off_now = lambda: re.findall(r"package:(\S+)", adb.read("pm list packages -d --user 0"))
+    lost = "The phone stopped answering, so this couldn't be checked. Plug it in, unlock it and try again."
+    if act == "disable":
+        now = app_powers(adb, arg)
+        copies = save_app_evidence(adb, arg, outdir)
+        save_details(adb, arg, outdir)
+        evidence_log(outdir, [f"way back: pm enable --user 0 {arg}"])
+        out, err, rc = adb.sh_full(f"pm disable-user --user 0 {arg}")
+        undo = [f"pm enable --user 0 {arg}"]
+        try:
+            gone = arg in off_now()
+        except PhoneLost:
+            return False, lost, undo
+        if not gone:
+            return False, (f"The phone refused to switch it off ({flat(out or err or 'no answer')[:150]})."
+                           + (" It's a device admin: press \"Open device admins\" and turn that off first."
+                              if now["admin"] else "") + (" There's a copy in another profile (work profile or Secure "
+                              "Folder): remove it there." if now["copies"] else "")), []
+        return True, ("Switched off and checked. " + ("A full copy was saved as evidence." if copies else
+                      "Its details were saved, but the app file itself couldn't be copied.") +
+                      (" There's also a copy in another profile (work profile or Secure Folder) that is still on: "
+                       "remove it there." if now["copies"] else "")), undo
+    if act == "enable_security":
+        want = [x for x in ("com.google.android.gms", "com.android.vending", "com.samsung.android.sm.devicesecurity")
+                if x in off_now()]
+        for x in want:
+            adb.sh(f"pm enable --user 0 {x}")
+        try:
+            left = [x for x in want if x in off_now()]
+        except PhoneLost:
+            return False, lost, []
+        return not left, ("Couldn't switch on: " + ", ".join(left)) if left else "Switched back on and checked.", []
+    if act == "proxy_off":
+        keys = ("http_proxy", "global_http_proxy_host", "global_http_proxy_port", "global_http_proxy_exclusion_list",
+                "global_proxy_pac_url")
+
+        def values():
+            v = {k: adb.read(f"settings get global {k}") for k in keys}
+            return {k: None if x in ("", "null") else x for k, x in v.items()}
+        old = values()
+        undo = [f"settings put global {k} {sh_quote(v)}" if v is not None else f"settings delete global {k}"
+                for k, v in old.items()]
+        evidence_log(outdir, ["proxy before: " + json.dumps(old)] + [f"way back: {x}" for x in undo])
+        adb.sh("settings delete global http_proxy")
+        adb.sh("settings put global http_proxy :0")
+        for k in keys[1:]:
+            if old[k] is not None:
+                adb.sh(f"settings delete global {k}")
+        try:
+            left = [k for k, v in values().items() if v not in (None, ":0")]
+        except PhoneLost:
+            return False, lost, undo
+        return not left, "The phone put the proxy back." if left else "Proxy removed and checked.", undo
+    if act == "save_files":
+        if arg == "/sdcard":
+            paths = adb.sh("find /sdcard/ -maxdepth 4 -iname '*.apk' 2>/dev/null").splitlines()[:300]
+        elif arg == "/data/local/tmp":
+            paths = adb.sh("find /data/local/tmp -maxdepth 2 -type f 2>/dev/null").splitlines()[:300]
+        else:
+            return False, "Unknown folder.", []
+        d = outdir / "evidence" / "files"
+        d.mkdir(parents=True, exist_ok=True)
+        got = 0
+        for i, x in enumerate(paths):
+            dest = d / f"{i + 1}_{re.sub(r'[^A-Za-z0-9_.-]+', '_', x.split('/')[-1])}.saved"   # can't be run by accident
+            out, err, rc = adb.run_full("pull", x, str(dest), timeout=600)
+            got += rc == 0 and dest.exists()
+        return bool(got) and got == len(paths), (f"Saved {got} of {len(paths)} file(s). Nothing was deleted: they're "
+                                                 "evidence."), []
+    if act == "reboot":
+        out, err, rc = adb.run_full("reboot", timeout=30)
+        return not failed(out, err, rc), "The phone is restarting. Unlock it, then scan again.", []
+    return False, "Unknown action.", []
+
+
+def find_card(review, cid):
+    return next((x for x in review.get("cards", []) if x["id"] == cid), None)
+
+
+def run_do(args):
+    """--do CARD:N | keep:CARD | undo:CARD  with --report FOLDER. Prints one line: RESULT: {json}"""
+    outdir = Path(args.report or "")
+    path = outdir / "review.json"
+    review = load_json(path, None)
+
+    def result(ok, msg, **k):
+        say("RESULT: " + json.dumps(dict(ok=ok, msg=msg, **k)))
+    if not args.report or not review:
+        return result(False, "That scan's results couldn't be found. Scan again.")
+    verb, _, rest = args.do.partition(":")
+    cd = find_card(review, rest if verb in ("keep", "undo") else args.do.rpartition(":")[0])
+    if not cd:
+        return result(False, "That item is gone. Scan again.")
+    if verb == "keep":
+        if not cd["trust"]:
+            return result(False, "This one can't be marked as trusted.")
+        db = load_json(TRUSTED, {})
+        db[review["phone"]] = sorted(set(db.get(review["phone"], [])) | {cd["trust"]})
+        TRUSTED.write_text(json.dumps(db, indent=1), "utf-8")
+        evidence_log(outdir, [f"{cd['title']} ({cd['id']}): you said it's yours. Kept."])
+        return result(True, "Kept. Pegasaurus won't ask again unless it changes.")
+    adb_path = find_adb(args.adb)
+    run_tool([adb_path, "start-server"])
+    ready = [l.split()[0] for l in run_tool([adb_path, "devices"]).splitlines()[1:] if l.split()[1:2] == ["device"]]
+    ready.sort(key=lambda x: x != review["serial"])
+    adb = next((a for a in (ADB(adb_path, x) for x in ready) if phone_id(a) == review["phone"]), None)
+    if not adb:
+        return result(False, "The phone isn't connected. Plug it in, unlock it and try again.")
+    if verb == "undo":
+        cmds = review["done"].get(cd["id"], [])
+        bad = [x for x in cmds if failed(*adb.sh_full(x))]
+        evidence_log(outdir, [f"{cd['title']} ({cd['id']}): put back."] + [f"undo: {x}" for x in cmds] +
+                     [f"FAILED: {x}" for x in bad])
+        if not bad:
+            review["done"].pop(cd["id"], None)
+            path.write_text(json.dumps(review, indent=1), "utf-8")
+        return result(not bad, "Put back the way it was." if not bad else f"{len(bad)} part(s) couldn't be put back.",
+                      undo=bool(bad))
+    try:
+        b = cd["buttons"][int(args.do.rpartition(":")[2])]
+    except (ValueError, IndexError):
+        return result(False, "Unknown button.")
+    evidence_log(outdir, [f"{cd['title']} ({cd['id']}): you pressed \"{b['label']}\"."] +
+                 [f"found: {r}" for r in cd["reasons"]])
+    try:
+        ok, msg, undo = do_action(adb, outdir, b)
+    except PhoneLost as e:   # before anything was changed
+        ok, msg, undo = False, f"The phone didn't answer ({flat(e)[:120]}), so nothing was changed. Try again.", []
+    except OSError as e:     # full disk or blocked folder: no evidence, so no change
+        ok, msg, undo = False, f"Couldn't save the evidence ({flat(e)[:120]}), so nothing was changed.", []
+    if undo:   # newest change is undone first
+        review["done"][cd["id"]] = undo + review["done"].get(cd["id"], [])
+        path.write_text(json.dumps(review, indent=1), "utf-8")
+    where = outdir / "evidence" / ("files" if b["act"] == "save_files" else cd["pkg"] or "none")
+    evidence_log(outdir, [f"result: {'OK' if ok else 'NOT DONE'}: {msg}"] + [f"undo: {x}" for x in undo] +
+                 (fingerprint(where) if b["act"] in ("restrict", "disable", "save_files") else []))
+    result(ok, msg, undo=bool(review["done"].get(cd["id"])), opened=b["act"] == "open")
 
 
 # -------------------------------------------------------------------- main --
@@ -2167,7 +2781,13 @@ def main():
     ap.add_argument("--no-hash", action="store_true", help="skip fingerprinting app files (faster)")
     ap.add_argument("--setup", nargs="?", const=str(HERE / "Pegasaurus-2.0.apk"), metavar="APK",
                     help="install the Pegasaurus phone app and turn on its 'Fix it for me' (one time)")
+    ap.add_argument("--replace-old", action="store_true", help="with --setup, replace a Pegasaurus 1.0 without asking")
+    ap.add_argument("--do", metavar="CARD:N", help="press a result card's button (used by the Windows app)")
+    ap.add_argument("--report", metavar="FOLDER", help="with --do, the report folder the card is from")
     args = ap.parse_args()
+    if args.do:
+        run_do(args)
+        return
 
     if args.wireless:
         args.serial = wireless_connect(find_adb(args.adb))
@@ -2232,6 +2852,11 @@ def main():
     if args.fix or args.everything:
         apply_fixes(scanner, outdir, assume_safe=not args.ask_all, auto_remove=args.auto_remove,
                     everything=args.everything, uninstall=args.uninstall)
+        if args.everything:
+            try:
+                write_review(scanner, outdir, args)
+            except Exception as e:   # the scan and its fixes are already done and saved: never lose them over this
+                say(c(f"FAILED: the helpers stopped early ({flat(e)}). The report is complete.", "33"))
     elif any(f.fixes for f in scanner.findings):
         say("\nRun again with --fix to let Pegasaurus fix what it can.")
 

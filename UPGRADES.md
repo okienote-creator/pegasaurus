@@ -205,3 +205,12 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
   newline in them is flattened. A spyware-made account name can no longer pose as "done: removed spyware", a "FAILED"
   fix, or "uninstall Pegasaurus" on the PC result screen. The Windows app trusts setup messages only during setup and
   fix results only after the verdict. Four rounds of fresh bug hunters checked this wave.
+- 119. **Helpers do the looking for you (PC):** after the scan, helpers open Play Protect, the SIM manager and each risky
+  app's page on the phone, read them, and save a screenshot and the text. They also fingerprint-check installer files in
+  storage and tell an active phone line from an old SIM record. Read-only.
+- 120. **One card per problem, with buttons (PC):** "It's mine, keep it" (asks again only if the app gains a new power),
+  "Take away its powers", "Switch it off", "Put it back the way it was", and one button for all risky apps. Every
+  button saves evidence first, makes the change, reads it back to prove it worked, and writes a dated evidence log with
+  file fingerprints. Known spyware and monitoring apps always show the safety warning first and are never in "all".
+  Things Android won't let a computer change (PIN, accounts, Play Protect, call forwarding) open on the right page.
+- 121. **Private results stay private:** scan reports, evidence and choices are in .gitignore.

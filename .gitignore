@@ -5,3 +5,10 @@ build/
 *.idsig
 /Pegasaurus-2.0.apk
 __pycache__/
+# scan results, evidence and choices are private: never upload them
+pc/reports/
+pc/tools/platform-tools*
+pc/trusted.json
+*.part
+Pegasaurus-*.apk
+!release/*.apk
