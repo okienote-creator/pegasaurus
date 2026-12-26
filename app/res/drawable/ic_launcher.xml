@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#1B5E20" android:pathData="M54,4a50,50 0 1,0 0.01,0z"/>
+    <!-- shield -->
+    <path android:fillColor="#E8F5E9" android:pathData="M54,22 L78,31 L78,52 C78,68 67,80 54,86 C41,80 30,68 30,52 L30,31 Z"/>
+    <!-- dinosaur spikes -->
+    <path android:fillColor="#2E7D32" android:pathData="M40,40 L45,33 L50,40 L55,33 L60,40 L65,33 L70,40 L70,44 L40,44 Z"/>
+    <!-- check mark -->
+    <path android:fillColor="#00000000" android:strokeColor="#1B5E20" android:strokeWidth="6"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M42,58 L51,67 L67,50"/>
+</vector>

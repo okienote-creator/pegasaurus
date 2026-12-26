@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.okie.pegasaurus"
+    android:versionCode="2"
+    android:versionName="2.0">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
+    <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- SIM status, call-forwarding indicator and SIM-swap signs only. Never places calls or reads the number. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Hidden-tracker finder only: listens for AirTags/SmartTags/Tiles. Location is never stored or sent. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- "Scan every file and photo": All files access (Android 11+), storage read on older phones. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Only usable after the one-time USB grant (adb shell pm grant ...). Lets "Fix it for me" change security settings. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+    <application
+        android:label="Pegasaurus"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+
+        <activity android:name=".MainActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|uiMode|smallestScreenSize|screenLayout|density|fontScale|locale|layoutDirection|keyboard|keyboardHidden|navigation|mcc|mnc|fontWeightAdjustment" />
+        <!-- Two home-screen icons for the same screen: the normal one, and a plain "Notes" disguise (off by default). -->
+        <activity-alias android:name=".LauncherDefault" android:targetActivity=".MainActivity" android:exported="true" android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherNotes" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false"
+            android:label="Notes" android:icon="@android:drawable/ic_menu_edit" android:roundIcon="@android:drawable/ic_menu_edit">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity android:name=".SafetyActivity" android:exported="false" android:label="Safety plan" />
+        <activity android:name=".TrackerActivity" android:exported="false" android:label="Find hidden trackers" />
+        <activity android:name=".ZeroClickActivity" android:exported="false" android:label="Zero-click shields" />
+        <activity android:name=".MailActivity" android:exported="false" android:label="Check my email" />
+        <activity android:name=".EliteActivity" android:exported="false" android:label="Elite protection" />
+        <activity android:name=".LinkCheckActivity" android:exported="false" android:label="Check link safety" />
+        <!-- The Share-menu entry is a separate alias so the disguise can hide it without breaking the in-app link checker. -->
+        <activity-alias android:name=".LinkShare" android:targetActivity=".LinkCheckActivity" android:exported="true"
+            android:label="Check link safety">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity android:name=".PcSetupActivity" android:exported="false" android:label="Set up the PC scan" />
+        <activity android:name=".SimActivity" android:exported="false" android:label="SIM &amp; number lock-down" />
+        <activity android:name=".ChecklistActivity" android:exported="false"
+            android:label="Account &amp; settings checklist" />
+
+        <service android:name=".ScanJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".TrackerWatch" android:exported="false" />
+        <!-- PC scan results from pegasaurus.py. Only adb (the shell) and the system hold DUMP, so no app can send fake results. -->
+        <receiver android:name=".PcImport" android:exported="true" android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.okie.pegasaurus.PC_RESULT" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".SimReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.telephony.action.CARRIER_CONFIG_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service android:name=".TripwireJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".WatchJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+    </application>
+</manifest>

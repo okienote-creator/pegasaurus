@@ -1,0 +1,7 @@
+# the signing key never goes in the repository: keep it safe separately
+*.jks
+*.keystore
+build/
+*.idsig
+/Pegasaurus-2.0.apk
+__pycache__/
