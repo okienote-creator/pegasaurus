@@ -99,7 +99,9 @@ final class SimGuard {
         if (Build.VERSION.SDK_INT < 34) return fresh;
         try {
             SubscriptionManager sm = c.getSystemService(SubscriptionManager.class);
-            List<SubscriptionInfo> all = sm == null ? null : sm.getAllSubscriptionInfoList();
+            List<SubscriptionInfo> all;
+            try { all = sm == null ? null : sm.getAllSubscriptionInfoList(); }
+            catch (SecurityException e) { all = sm.getActiveSubscriptionInfoList(); }   // the cards in use are still watched
             if (all == null || all.isEmpty()) return fresh;
             android.content.SharedPreferences p = c.getSharedPreferences("sim_ids", Context.MODE_PRIVATE);
             java.util.Set<String> known = new java.util.HashSet<>(p.getStringSet("ids", new java.util.HashSet<>()));

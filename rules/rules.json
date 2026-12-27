@@ -1,6 +1,14 @@
 {
+  "format": 1,
   "updated": "2026-12-26",
   "packages": {},
   "domains": {},
-  "advisories": []
+  "advisories": [
+    {
+      "title": "Update WhatsApp and Chrome today",
+      "text": "Attackers are using a WhatsApp bug that can reveal your IP address (your rough location) from one crafted message (CVE-2026-23871), and a Chrome bug that can start from a web page (CVE-2026-125350). Both are already fixed. Open the Play Store, tap your picture, Manage apps & device, Update all.",
+      "sev": "INFO",
+      "until": "2027-02-28"
+    }
+  ]
 }

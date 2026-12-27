@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:?set ANDROID_HOME to your Android SDK}"
 BT="$SDK/build-tools/35.0.0"; JAR="$SDK/platforms/android-35/android.jar"
+# Phones refuse a rules file without "format": 1, and nothing would show it: stop here instead.
+python3 -I -c 'import json; assert json.load(open("rules/rules.json"))["format"] == 1' || { echo "rules/rules.json is broken"; exit 1; }
 OUT=build; rm -rf "$OUT"; mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 "$BT/aapt2" compile --dir app/res -o "$OUT/res/res.zip"

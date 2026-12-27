@@ -166,7 +166,7 @@ final class ThreatDb {
         JSONArray fam = o.getJSONArray("fam");
         for (int i = 0; i < fam.length(); i++) {
             JSONArray a = fam.getJSONArray(i);
-            families.add(new Family(a.getString(0), a.getString(1), a.optString(2, "")));
+            families.add(new Family(a.getString(0), typeOf(a.getString(0), a.getString(1)), a.optString(2, "")));
         }
         fill(o.optJSONObject("pkg"), pkg, false);
         fill(o.optJSONObject("cert"), cert, true);
@@ -176,6 +176,14 @@ final class ThreatDb {
         fill(o.optJSONObject("prop"), prop, (Boolean) null);
         fill(o.optJSONObject("path"), path, (Boolean) null);
         parsed = true;
+    }
+
+    /**
+     * MVT's lists are government spyware, except BTMOB: a criminal trojan that empties bank accounts. It must be removed,
+     * not kept as evidence of a state attack.
+     */
+    static String typeOf(String name, String type) {
+        return "spyware".equals(type) && "BTMOB".equalsIgnoreCase(name) ? "malware" : type;
     }
 
     private int builtinFamily(String name, String aliases) {
@@ -278,14 +286,21 @@ final class ThreatDb {
 
     /** Downloads every source and rebuilds threats.json. Returns a short status line. */
     static String update(Context c) throws Exception {
+        synchronized (UPDATING) { return download(c); }   // a job and a button press may ask at the same moment
+    }
+
+    private static final Object UPDATING = new Object();
+
+    private static String download(Context c) throws Exception {
         Builder b = new Builder();
+        java.util.Set<String> missed = new java.util.HashSet<>();   // sources that failed this time
         b.echap(http(ECHAP + "ioc.yaml"), "stalkerware");
         b.echap(http(ECHAP + "watchware.yaml"), "watchware");
         b.sources.put("Echap stalkerware & monitoring apps");
         try {
             b.stix(http(ECHAP + "generated/stalkerware.stix2"), null, "stalkerware");
             b.sources.put("Echap app fingerprints");
-        } catch (Exception ignored) { }
+        } catch (Exception e) { missed.add("stalkerware"); }
         String index = http(MVT);
         for (String block : index.split("\\n\\s*-\\s*\\n")) {
             String name = field(block, "name"), owner = field(block, "owner"), repo = field(block, "repo"),
@@ -295,15 +310,22 @@ final class ThreatDb {
             String label = name.replaceAll("(?i)\\s*Indicators of Compromise\\s*$", "");
             try {
                 b.stix(http("https://raw.githubusercontent.com/" + owner + "/" + repo + "/" + branch + "/" + path),
-                        label, "spyware");
+                        label, typeOf(label, "spyware"));
                 b.sources.put(label);
-            } catch (Exception ignored) { }
+            } catch (Exception e) { missed.add(label.toLowerCase(Locale.ROOT)); }
+        }
+        // a source that couldn't be reached keeps what this phone already knew from it: never lose spyware entries
+        long when = System.currentTimeMillis();
+        if (!missed.isEmpty()) {
+            JSONObject old = savedList(c);
+            b.keep(old, missed);
+            when = old.optLong("updated");   // still due, so the daily job tries again tomorrow
         }
         if (b.fam.length() < 50 || b.pkg.length() < 300) {
             throw new Exception("the downloaded list looks broken (" + b.fam.length() + " families). Kept the old one.");
         }
         JSONObject out = new JSONObject();
-        out.put("updated", System.currentTimeMillis());
+        out.put("updated", when);
         out.put("sources", b.sources);
         out.put("fam", b.fam);
         out.put("pkg", b.pkg);
@@ -319,7 +341,15 @@ final class ThreatDb {
         }
         if (!tmp.renameTo(new File(c.getFilesDir(), FILE))) throw new Exception("couldn't save the list");
         invalidate();
-        return get(c).describe();
+        return get(c).describe() + (missed.isEmpty() ? "" : "; " + missed.size()
+                + " list(s) couldn't be reached, so the copy already on this phone was kept for those");
+    }
+
+    /** The list this phone uses now: the downloaded one, or the one that came with the app. */
+    private static JSONObject savedList(Context c) throws Exception {
+        File f = new File(c.getFilesDir(), FILE);
+        if (f.exists()) try { return new JSONObject(readAll(new FileInputStream(f))); } catch (Exception ignored) { }
+        return new JSONObject(readAll(c.getAssets().open(FILE)));
     }
 
     private static String field(String block, String key) {
@@ -346,6 +376,36 @@ final class ThreatDb {
 
         static void putNew(JSONObject o, String k, int v) {
             try { if (!o.has(k)) o.put(k, v); } catch (Exception ignored) { }
+        }
+
+        /** Copies the old list's entries for the missed sources ("stalkerware" = every stalkerware and monitoring family). */
+        void keep(JSONObject old, java.util.Set<String> missed) throws Exception {
+            JSONArray of = old.getJSONArray("fam");
+            // only the missed fingerprint file says that FindMyKids, WiseMo... are monitoring apps: keep what it said before
+            if (missed.contains("stalkerware")) for (int i = 0; i < of.length(); i++) {
+                JSONArray a = of.getJSONArray(i);
+                Integer n = "watchware".equals(a.getString(1)) ? idx.get(a.getString(0).toLowerCase(Locale.ROOT)) : null;
+                if (n != null && "stalkerware".equals(fam.getJSONArray(n).optString(1))) fam.getJSONArray(n).put(1, "watchware");
+            }
+            Map<Integer, Integer> to = new HashMap<>();
+            String[] keys = {"pkg", "cert", "sha256", "dom", "cert256", "prop", "path"};
+            JSONObject[] mine = {pkg, cert, sha, dom, cert256, prop, path};
+            for (int t = 0; t < keys.length; t++) {
+                JSONObject o = old.optJSONObject(keys[t]);
+                if (o == null) continue;
+                for (Iterator<String> it = o.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    int i = o.optInt(k, -1);
+                    if (i < 0 || i >= of.length() || mine[t].has(k)) continue;
+                    JSONArray a = of.getJSONArray(i);
+                    String type = a.getString(1);
+                    boolean echap = "stalkerware".equals(type) || "watchware".equals(type);
+                    if (!missed.contains(echap ? "stalkerware" : a.getString(0).toLowerCase(Locale.ROOT))) continue;
+                    Integer n = to.get(i);
+                    if (n == null) to.put(i, n = family(a.getString(0), typeOf(a.getString(0), type), a.optString(2, "")));
+                    putNew(mine[t], k, n);
+                }
+            }
         }
 
         /** Parses the Echap YAML layout without a YAML library. */

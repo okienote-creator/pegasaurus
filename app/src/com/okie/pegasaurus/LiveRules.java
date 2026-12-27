@@ -51,6 +51,12 @@ final class LiveRules {
 
     /** Downloads the rules (at most once a day). Returns null if fine, or a reason. */
     static String update(Context c, boolean force) {
+        synchronized (UPDATING) { return download(c, force); }   // a job and a button press may ask at the same moment
+    }
+
+    private static final Object UPDATING = new Object();
+
+    private static String download(Context c, boolean force) {
         if (RULES_URL.isEmpty()) return "no rules feed set up yet";
         if (!RULES_URL.toLowerCase(Locale.ROOT).startsWith("https://")) return "rules feed must use https";
         if (!force && System.currentTimeMillis() - Prefs.lastRulesFetch(c) < 20L * 3_600_000L) return null;
@@ -90,7 +96,7 @@ final class LiveRules {
         String h = host.toLowerCase(Locale.ROOT);
         while (h.contains(".")) {
             String why = d.optString(h, null);
-            if (why != null) return why;
+            if (why != null) return clean(why, 200);
             h = h.substring(h.indexOf('.') + 1);
         }
         return null;

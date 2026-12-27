@@ -144,10 +144,16 @@ class PhoneLost(Exception):
     """The phone didn't answer, so nothing can be said about it (never read silence as "it's gone")."""
 
 
+GONE_RE = re.compile(r"no devices/emulators found|device '[^']*' not found|device offline|device unauthorized|"
+                     r"error: closed|device still authorizing", re.I)
+
+
 class ADB:
     def __init__(self, path, serial=None):
         self.path, self.serial = path, serial
         self.log = []  # (command, output) for the raw evidence file
+        self.lost = False  # True once the phone dropped out: every empty answer since then means nothing
+        self.unread = []   # questions the phone never answered although it was still there
 
     def run_full(self, *args, timeout=120):
         """Run adb and return (stdout, stderr, returncode). returncode is None on a timeout or start failure."""
@@ -162,6 +168,8 @@ class ADB:
             out, err = "", "timeout"
         except OSError as e:
             out, err = "", str(e)
+        if rc != 0 and GONE_RE.search(err):
+            self.lost = True
         self.log.append((" ".join(args), out + (("\n[stderr] " + err) if err.strip() else "")))
         return out.replace("\r\n", "\n"), err.replace("\r\n", "\n"), rc
 
@@ -177,11 +185,23 @@ class ADB:
             return b""
 
     def sh(self, command, timeout=120):
-        return self.run("shell", command, timeout=timeout).strip()
+        out, _, rc = self.run_full("shell", command, timeout=timeout)
+        if rc is None and not self.lost:   # it hung: one more try, then never read the silence as "nothing there"
+            out, _, rc = self.run_full("shell", command, timeout=timeout)
+            if rc is None:
+                if "still here" in self.run_full("shell", "echo still here", timeout=30)[0]:
+                    self.unread.append(command)
+                else:
+                    self.lost = True
+        return out.strip()
 
     def sh_full(self, command, timeout=120):
         out, err, rc = self.run_full("shell", command, timeout=timeout)
         return out.strip(), err.strip(), rc
+
+    def answered(self):
+        """True when the phone never dropped out and still answers now."""
+        return not self.lost and "still here" in self.sh("echo still here", timeout=30)
 
     @property
     def wireless(self):
@@ -310,19 +330,20 @@ class IocSet(dict):
     """The indicator set from update_indicators(). nfiles = how many list files were actually read (0 when
     the lists couldn't be downloaded and there was no saved copy: then only BUILTIN_IOCS is in it)."""
     nfiles = 0
+    missing = ()   # lists that couldn't be downloaded and have no saved copy
 
 
 def full_lists(iocs):
-    """True when at least one downloaded spyware list was read (not just the small built-in list). A plain dict
+    """True when every downloaded spyware list was read (not just some, or the small built-in list). A plain dict
     (made by hand) counts as full lists when it has any spyware indicator."""
     if isinstance(iocs, IocSet):
-        return iocs.nfiles > 0
+        return iocs.nfiles > 0 and not iocs.missing
     return have_lists(iocs)
 
 
-# Said by every known-spyware check when only the built-in list could be used.
-PARTIAL_LISTS = ("only the small built-in list was checked (the full lists couldn't be downloaded: check the internet "
-                 "and run again)")
+# Said by every known-spyware check when some lists (or all but the built-in one) couldn't be used.
+PARTIAL_LISTS = ("not every spyware list could be checked (some couldn't be downloaded: check the internet and run "
+                 "again)")
 
 
 IND_RE = re.compile(
@@ -452,26 +473,36 @@ def update_indicators(offline=False):
     """Download the latest STIX2 files listed by MVT plus the stalkerware list."""
     IOC_DIR.mkdir(parents=True, exist_ok=True)
     sources = dict(EXTRA_IOCS)
+    idx, missing, gone = IOC_DIR / "mvt-indicators.yaml", [], set()
     if not offline:
         try:
-            idx = IOC_DIR / "mvt-indicators.yaml"
             http_get(MVT_INDEX, idx, _check_index)
-            text = idx.read_text("utf-8")
-            for block in re.split(r"\n\s*-\s*\n", text):
-                name = re.search(r"name:\s*(.+)", block)
-                g = {k: re.search(rf"{k}:\s*(\S+)", block) for k in ("owner", "repo", "branch", "path")}
-                if name and all(g.values()):
-                    sources[name.group(1).strip()] = ("https://raw.githubusercontent.com/{}/{}/{}/{}".format(
-                        *(g[k].group(1) for k in ("owner", "repo", "branch", "path"))))
         except Exception as e:
-            say(f"  Couldn't read MVT's indicator list ({e}); using a built-in short list.")
-            sources.update(FALLBACK_IOCS)
-        for name, url in sources.items():
-            dest = IOC_DIR / (re.sub(r"[^A-Za-z0-9]+", "_", name)[:60] + ".stix2")
+            say(f"  Couldn't download MVT's indicator list ({e}); using the saved copy if there is one.")
+    try:
+        for block in re.split(r"\n\s*-\s*\n", idx.read_text("utf-8")):
+            name = re.search(r"name:\s*(.+)", block)
+            g = {k: re.search(rf"{k}:\s*(\S+)", block) for k in ("owner", "repo", "branch", "path")}
+            if name and all(g.values()):
+                sources[name.group(1).strip()] = ("https://raw.githubusercontent.com/{}/{}/{}/{}".format(
+                    *(g[k].group(1) for k in ("owner", "repo", "branch", "path"))))
+    except (OSError, ValueError):
+        missing.append("MVT's indicator list")
+        sources.update(FALLBACK_IOCS)
+    for name, url in sources.items():
+        dest = IOC_DIR / (re.sub(r"[^A-Za-z0-9]+", "_", name)[:60] + ".stix2")
+        if not offline:
             try:
                 http_get(url, dest, _check_stix)
             except Exception as e:
                 say(f"  Couldn't download '{name}' ({e}); using the saved copy if there is one.")
+                if getattr(e, "code", None) in (404, 410) and name not in EXTRA_IOCS:
+                    gone.add(name)   # taken down by its owner: not something running again can fix
+        try:
+            _check_stix(dest)
+        except Exception:
+            if name not in gone:
+                missing.append(name)
     iocs = IocSet({k: {} for k in IOC_KINDS})
     iocs[WATCH] = {}
     files = sorted(IOC_DIR.glob("*.stix2"))
@@ -532,7 +563,7 @@ def update_indicators(offline=False):
             else:
                 del bucket[key]
     add_builtin_iocs(iocs)
-    iocs.nfiles = parsed
+    iocs.nfiles, iocs.missing = parsed, missing
     total = sum(len(v) for k, v in iocs.items() if k != WATCH) + sum(len(v) for v in iocs[WATCH].values())
     return iocs, parsed, total
 
@@ -542,6 +573,29 @@ def update_indicators(offline=False):
 def flat(text):
     """Collapse every run of whitespace (newlines included) into one space."""
     return " ".join(str(text).split())
+
+
+# Apps with a bug used in real attacks: package -> (name, first fixed version, what the bug does). Same list as APP_FIXES
+# in the phone app's ZeroClick.java. WeChat: Citizen Lab, Dec 17 2026. WhatsApp: CVE-2026-23871, in CISA's exploited list
+# since Dec 9 2026. Chrome: CVE-2026-125350, fixed in 157.0.8103.50 (last number left out: Android's build can differ there).
+_WA = "can reveal your internet address (IP), so your rough location, from one crafted message (CVE-2026-23871)"
+CHROMIUM_FIXED = "157.0.8103"
+APP_FIXES = {
+    "com.tencent.mm": ("WeChat", "8.0.80", "lets Candiru spyware break in without a tap (Citizen Lab, December 2026)"),
+    "com.whatsapp": ("WhatsApp", "2.26.17.4", _WA),
+    "com.whatsapp.w4b": ("WhatsApp Business", "2.26.17.4", _WA),
+    "com.android.chrome": ("Chrome", CHROMIUM_FIXED, "lets a web page run an attacker's code (CVE-2026-125350)"),
+}
+
+
+def older(version, fixed):
+    """True if version < fixed, number by number ("8.0.9" < "8.0.80"). None when it can't be read."""
+    m = re.match(r"\s*(\d+(?:\.\d+)*)", version or "")
+    if not m:
+        return None
+    a, b = ([int(x) for x in v.split(".")] for v in (m.group(1), fixed))
+    n = max(len(a), len(b))
+    return a + [0] * (n - len(a)) < b + [0] * (n - len(b))
 
 
 class Finding:
@@ -682,7 +736,8 @@ def appop_fix(label, pkg, op, ops):
 
 def acc_remover(pkg):
     def prepare(adb):
-        cur = [y for y in (adb.setting("secure", "enabled_accessibility_services") or "").split(":") if y]
+        # read(): a phone that doesn't answer raises, instead of looking like "already done"
+        cur = [y for y in adb.read("settings get secure enabled_accessibility_services").split(":") if y not in ("", "null")]
         gone = [y for y in cur if y.split("/")[0] == pkg]
         if not gone:
             return None
@@ -806,6 +861,36 @@ class Scanner:
                      f"The last security update is from {sp} ({age} days ago). Check Settings > Software update.")
         else:
             self.add("Security updates", "ok", f"Security patch {sp} is recent.")
+
+        # 2b Apps with a bug that is being used in real attacks right now
+        old, seen, unread, self.old_apps = [], 0, [], []
+        fixes = dict(APP_FIXES)
+        wv = re.search(r"Current WebView package[^:]*: \(([\w.]+),", a.sh("dumpsys webviewupdate"))
+        if wv and wv.group(1) not in fixes:
+            fixes[wv.group(1)] = ("Android System WebView",) + APP_FIXES["com.android.chrome"][1:]
+        for pkg, (name, fixed, bug) in fixes.items():
+            if pkg not in self.all_pkgs or pkg in self.disabled:
+                continue
+            # the first versionName is the app in use; a factory copy, if any, is listed after it
+            m = re.search(r"versionName=(\S+)", a.sh(f"dumpsys package {pkg}"))
+            late = older(m.group(1), fixed) if m else None
+            if late is None:
+                unread.append(name)
+                continue
+            seen += 1
+            if late:
+                old.append(f"{name} {m.group(1)}: its bug {bug}. Fixed in {fixed}.")
+                self.old_apps.append((pkg, name))
+        if old:
+            self.add("Apps with a bug used in real attacks", "warn",
+                     "Attackers are using bugs in these apps right now, and the fix is already out. On the phone: Play Store > "
+                     "your picture > Manage apps & device > Update all. If no update is offered, this Android version may be "
+                     "too old to get it.", old)
+        elif unread:
+            self.add("Apps with a bug used in real attacks", "skip", "Couldn't read the version of: " + ", ".join(unread) + ".")
+        elif seen:
+            self.add("Apps with a bug used in real attacks", "ok",
+                     f"The {seen} app(s) checked (WhatsApp, WeChat, Chrome, WebView) have the latest known fixes.")
 
         # 3 Bootloader
         locked = g("ro.boot.flash.locked") or ("1" if g("ro.boot.vbmeta.device_state") == "locked" else "")
@@ -1057,7 +1142,7 @@ class Scanner:
             self.add("Apps waiting for incoming connections", "skip", "This Android version hides this information.")
             self.add("Active internet connections", "skip", "This Android version hides this information.")
         else:
-            odd = [x for x in listen if not x.startswith("system") and "android" not in x]
+            odd = [x for x in listen if x.split(" on port ")[0] in self.third or x.startswith("uid ")]
             self.add("Apps waiting for incoming connections", "warn" if odd else "ok",
                      "Some apps accept connections from outside, which remote-control tools do." if odd
                      else "No unusual app is accepting incoming connections.", odd[:20])
@@ -1133,12 +1218,12 @@ class Scanner:
                                     [f"cmd notification allow_listener {shlex.quote(x)}"], False) for x in sus_nl])
 
         # 27 Default SMS
-        sms = a.setting("secure", "sms_default_application")
+        sms = self.sms_app()
         if sms in self.third and sms != "com.google.android.apps.messaging":
             self.flag(sms, "is the default SMS app")
         self.add("Default messaging app", "warn" if sms in self.third and sms not in (
-            "com.google.android.apps.messaging", "org.thoughtcrime.securesms") else "ok",
-                 f"Texts are handled by {sms or 'the built-in app'}.")
+            "com.google.android.apps.messaging", "org.thoughtcrime.securesms") else "ok" if sms else "skip",
+                 f"Texts are handled by {sms}." if sms else "The phone didn't say which app handles your texts.")
 
         # 28-33 Sensitive permissions
         names = {"sms": "your text messages", "calls": "your call history", "camera": "the camera",
@@ -1652,8 +1737,18 @@ class Scanner:
                 return self.iocs["domain-name:value"][d]
         return None
 
+    def sms_app(self):
+        """The app that handles texts. Android 10+ keeps it as a "role"; the old setting is no longer updated there."""
+        m = re.match(r"\s*([A-Za-z][\w.]*\.\w+)\s*$", self.adb.sh("cmd role get-role-holders --user 0 android.app.role.SMS"))
+        if not m or m.group(1) not in self.all_pkgs:   # before Android 14 that command doesn't exist
+            m = re.search(r"name=android\.app\.role\.SMS\s[^{}]*?holders=\[?\s*([\w.]+)", self.adb.sh("dumpsys role"))
+        if m and m.group(1) in self.all_pkgs:
+            return m.group(1)
+        sdk = self.props.get("ro.build.version.sdk", "")
+        return self.adb.setting("secure", "sms_default_application") if sdk.isdigit() and int(sdk) < 29 else None
+
     def partial(self, title, what):
-        """A list-based check found nothing, but only the small built-in list could be used."""
+        """A list-based check found nothing, but not every list could be used."""
         f = self.add(title, "warn", f"No match, but {PARTIAL_LISTS}. {what}")
         f.lists_missing = True
         return f
@@ -1684,6 +1779,8 @@ class Scanner:
                 owner = uid_owner(uid, self.uid2pkg)
             except (IndexError, ValueError):
                 continue
+            if state == "0A" and lip.upper() in ("0100007F", "0" * 24 + "01000000", "0" * 16 + "FFFF00000100007F"):
+                continue   # only reachable from inside the phone itself
             if state == "0A":
                 listen.append(f"{owner} on port {int(lport, 16)}")
             elif state == "01":
@@ -1718,14 +1815,18 @@ SYSTEM_TITLES = ("Rooting", "Verified boot", "Bootloader locked", "System protec
 def verdict(findings):
     known = [f for f in findings if f.status == "bad" and getattr(f, "known", False)]
     bad = [f for f in findings if f.status == "bad"]
-    partial = any(getattr(f, "lists_missing", False) for f in findings)
+    unread = any(getattr(f, "unread", False) for f in findings)
+    partial = unread or any(getattr(f, "lists_missing", False) for f in findings)
     warn = [f for f in findings if f.status == "warn" and not getattr(f, "lists_missing", False)]
     if known:
         return "bad", "Known spyware or malware was FOUND on this phone. See the items marked !! below."
     if partial:
-        # only the small built-in list could be used: never say plainly that no known spyware was found
-        lead = ("Pegasaurus couldn't fully check for known spyware: the full spyware lists couldn't be downloaded, "
-                "so only the small built-in list was checked (no match there). Check the internet and run again.")
+        # some lists are missing: never say plainly that no known spyware was found
+        lead = ("Pegasaurus couldn't fully check for known spyware: not every spyware list could be downloaded. "
+                "The lists it did have showed no match. Check the internet and run again.")
+        if unread:
+            lead = ("Pegasaurus couldn't fully check for known spyware: the phone didn't answer some of the checks. What it "
+                    "did answer showed no match. Restart the phone and scan again.")
         if any(f.title in SYSTEM_TITLES and f.status == "bad" for f in bad):
             return "bad", (lead + " The phone's system has also been modified. That can't be checked from outside: "
                            "treat the phone as untrusted and consider a factory reset.")
@@ -1922,6 +2023,10 @@ def deep_scan(scanner, outdir):
                     "folder as evidence and get expert help (Amnesty Security Lab: securitylab.amnesty.org, or "
                     "Access Now's free helpline: accessnow.org/help). " + STALKER_WARNING,
                     [f"{kind}: {val}  ->  {fam}" for kind, val, fam in hits[:200]], known=True)
+    elif not tokens:
+        scanner.add("Deep scan of Android's own records", "warn",
+                    "The phone didn't hand over its system report, so the deep scan couldn't be done. Keep the phone "
+                    "unlocked and plugged in, and scan again.")
     elif not have_lists(io):
         scanner.add("Deep scan of Android's own records", "skip", "No spyware trace lists could be loaded (no internet?).")
     elif not full_lists(io):
@@ -1983,7 +2088,13 @@ def apply_fixes(scanner, outdir, assume_safe=True, auto_remove=False, everything
     try:
         _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remove, everything, uninstall)
     finally:
-        _write_undo(outdir, undo, adb)   # whatever happened, every change that was made can still be undone
+        if undo:   # whatever happened, every change that was made can still be undone
+            _write_undo(outdir, undo, adb)
+        else:   # planned lines only: nothing was changed, so there's nothing to undo
+            try:
+                (outdir / "undo-commands.txt").unlink()
+            except OSError:
+                pass
     _after_fixes(scanner, outdir, undo, everything, over_wifi)
 
 
@@ -2032,35 +2143,50 @@ def _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remo
                     fx.undo = [("install", str(copies[0].resolve())) if len(copies) == 1 else
                                ("install-multiple",) + tuple(str(x.resolve()) for x in copies)]
         if fx.prepare:
-            ready = fx.prepare(adb)
+            try:
+                ready = fx.prepare(adb)
+            except PhoneLost as e:
+                say(c(f"  FAILED, nothing was changed by this step: {fx.label} ({e})", "31"))
+                continue
             if ready is None:
                 say(f"  already done, nothing to change: {fx.label}")
                 fx.result = "done"
                 continue
             fx.commands, fx.undo = ready
-        for i, cmd in enumerate(fx.commands):
-            out, err, rc = adb.sh_full(cmd)
-            if failed(out, err, rc):
-                msg = (out or err or ("no answer" if rc is None else f"exit code {rc}")).splitlines()[0]
-                if i == 0 and "pm uninstall" in cmd and fx.app:
-                    # e.g. spyware that is a device admin can't be uninstalled; switch it off so it stops running
-                    out2, err2, rc2 = adb.sh_full(f"pm disable-user --user 0 {fx.app}")
-                    if not failed(out2, err2, rc2):
-                        say(c(f"  couldn't uninstall it ({msg}), so it was switched off instead: {fx.app}", "33"))
-                        undo.append(f"pm enable {fx.app}")
-                    else:
-                        say(c(f"  FAILED, nothing was changed: {fx.label} ({msg}). Remove its device-admin rights in "
-                              "Settings > Security > Device admin apps, then run this again.", "31"))
-                elif i == 0:
-                    say(c(f"  FAILED, nothing was changed by this step: {fx.label} ({msg})", "31"))
-                else:   # earlier commands did change the phone: keep their undo lines (they put back the exact old values)
-                    say(c(f"  PARTLY done, then failed: {fx.label} ({msg}). The undo file can put it back.", "33"))
-                    undo += fx.undo
-                break
-        else:
-            say(c(f"  done: {fx.label}", "32"))
-            fx.result = "done"
-            undo += fx.undo
+        # on disk before the change: closing the app or a power cut right after it can't lose the way back
+        _write_undo(outdir, undo + list(fx.undo), adb, quiet=True)
+        try:
+            for i, cmd in enumerate(fx.commands):
+                out, err, rc = adb.sh_full(cmd)
+                if failed(out, err, rc):
+                    msg = (out or err or ("no answer" if rc is None else f"exit code {rc}")).splitlines()[0]
+                    if i == 0 and "pm uninstall" in cmd and fx.app and rc is not None and not getattr(adb, "lost", False):
+                        # e.g. spyware that is a device admin can't be uninstalled; switch it off so it stops running
+                        out2, err2, rc2 = adb.sh_full(f"pm disable-user --user 0 {fx.app}")
+                        if not failed(out2, err2, rc2):
+                            say(c(f"  couldn't uninstall it ({msg}), so it was switched off instead: {fx.app}", "33"))
+                            undo.append(f"pm enable {fx.app}")
+                        else:
+                            say(c(f"  FAILED, nothing was changed: {fx.label} ({msg}). Remove its device-admin rights in "
+                                  "Settings > Security > Device admin apps, then run this again.", "31"))
+                    elif rc is None or getattr(adb, "lost", False):   # the phone may have done it before it went quiet
+                        say(c(f"  FAILED: {fx.label} ({msg}). The phone stopped answering, so it may or may not have been "
+                              "changed. The undo file can put it back.", "31"))
+                        undo += fx.undo
+                    elif i == 0:
+                        say(c(f"  FAILED, nothing was changed by this step: {fx.label} ({msg})", "31"))
+                    else:   # earlier commands did change the phone: keep their undo lines (they put back the exact old values)
+                        say(c(f"  PARTLY done, then failed: {fx.label} ({msg}). The undo file can put it back.", "33"))
+                        undo += fx.undo
+                    break
+            else:
+                say(c(f"  done: {fx.label}", "32"))
+                fx.result = "done"
+                undo += fx.undo
+        except BaseException:   # stopped halfway (Ctrl+C): the change may have gone through, so keep its way back
+            undo += [x for x in fx.undo if x not in undo]
+            raise
+
 
 def _after_fixes(scanner, outdir, undo, everything, over_wifi):
     adb = scanner.adb
@@ -2109,7 +2235,7 @@ def adb_line(adb, *args):
     return "'" + path.replace("'", "'\\''") + "' " + " ".join(shlex.quote(x) for x in rest)
 
 
-def _write_undo(outdir, undo, adb=None):
+def _write_undo(outdir, undo, adb=None, quiet=False):
     if undo:
         outdir.mkdir(parents=True, exist_ok=True)
         p = outdir / "undo-commands.txt"
@@ -2119,7 +2245,8 @@ def _write_undo(outdir, undo, adb=None):
                      "On Windows use Command Prompt (not PowerShell: it changes parts of these lines before adb sees them).\n"
                      "If more than one phone is connected, add -s and the phone's serial after adb.\n"
                      "Lines in brackets are steps you do by hand.\n\n" + "\n".join(lines) + "\n", "utf-8")
-        say(f"How to undo each change that worked: {p}")
+        if not quiet:
+            say(f"How to undo each change that worked: {p}")
 
 
 # ------------------------------------------------------------ phone setup --
@@ -2191,6 +2318,8 @@ PAGES = {   # tried in order: the exact page first, then the nearest one every p
     "linked": ["-a android.settings.BLUETOOTH_SETTINGS"],
     "forwarding": ["-a android.intent.action.DIAL -d tel:%23%2321%23"],
     "app": ["-a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{}"],
+    "store": ["-a android.intent.action.VIEW -d 'market://details?id={}' -p com.android.vending",
+              "-a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{}"],
 }
 # findings that only list apps: their apps are judged together, one card per app
 APP_TITLES = {
@@ -2426,6 +2555,8 @@ def build_cards(scanner, own_sha=None):
                               trust=(title + ":" + f.plain + "|" + "|".join(f.details)) if trust and not f.known
                               else None, keep=keep))
     other("Security updates", [btn("open", "Open the update page", "update")])
+    other("Apps with a bug used in real attacks",
+          [btn("open", f"Open the update page for {name}", f"store:{pkg}") for pkg, name in getattr(s, "old_apps", [])])
     other("Screen lock", [btn("open", "Open screen lock setup", "lock")])
     other("Internet proxy", [btn("proxy_off", "Remove the proxy")], trust=True, keep="My work set this up")
     vpn = n.get("VPN")
@@ -2757,6 +2888,29 @@ def run_do(args):
 
 # -------------------------------------------------------------------- main --
 
+def stop_if_lost(scanner):
+    """A phone that dropped out answers nothing, and nothing looks clean. Never give a verdict on that. Known spyware
+    that was already found is still reported."""
+    if scanner.adb.answered():
+        title = "Questions the phone didn't answer"
+        if scanner.adb.unread and not any(f.title == title for f in scanner.findings):
+            f = scanner.add(title, "warn", "The phone was too slow to answer some checks, so they can't be trusted. Restart "
+                            "the phone and scan again.", sorted(set(scanner.adb.unread)))
+            f.unread = True
+        return
+    if not any(f.known for f in scanner.findings):
+        say("\nThe phone stopped answering during the scan, so there's no result. Keep it unlocked and plugged in, and "
+            "scan again.")
+        sys.exit(2)
+    if any(f.title == "The phone disconnected during the scan" for f in scanner.findings):
+        return
+    for f in scanner.findings:
+        if f.status == "ok":
+            f.status, f.plain = "skip", "The phone disconnected during the scan, so this can't be trusted. Scan again."
+    scanner.add("The phone disconnected during the scan", "bad",
+                "What was found before that is real, but the rest wasn't checked. Plug the phone in and scan again.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Pegasaurus: Android spyware and security check over USB.")
     ap.add_argument("--fix", action="store_true", help="after the scan, fix what can be fixed")
@@ -2804,6 +2958,9 @@ def main():
     iocs, nfiles, total = update_indicators(args.offline)
     if nfiles:
         say(f"  {total} indicators loaded from {nfiles} lists.\n")
+        if iocs.missing:
+            say(c(f"  {len(iocs.missing)} list(s) couldn't be downloaded and have no saved copy, so the result can't rule "
+                  f"out known spyware: {', '.join(iocs.missing)}. Check the internet and run again.\n", "33"))
     else:
         say(c(f"  The full spyware lists couldn't be downloaded and there's no saved copy, so only the small built-in "
               f"list ({total} indicators) can be checked. The result can't rule out known spyware: check the internet "
@@ -2819,6 +2976,7 @@ def main():
     say("Running 57 checks...\n")
     scanner.run_checks()
     scanner.run_watch_checks()
+    stop_if_lost(scanner)
 
     p = scanner.props
     meta = {"Phone": f"{p.get('ro.product.manufacturer', '')} {p.get('ro.product.model', '')} "
@@ -2833,6 +2991,7 @@ def main():
 
     if args.deep or args.everything:
         deep_scan(scanner, outdir)
+        stop_if_lost(scanner)
 
     for f in scanner.findings:
         say(f"{ICON[f.status]} {f.num:2}. {f.title}")

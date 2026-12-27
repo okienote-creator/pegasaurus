@@ -523,10 +523,11 @@ class App(tk.Tk):
             fixed_titles = set(json.loads((self.report_dir / "fixed.json").read_text("utf-8")))
         except Exception:
             pass
-        for f in findings:   # report.txt was written before fixing: a check whose fixes all went through is done
-            if f["status"] == "WARN" and f["title"] in fixed_titles:
-                f["status"] = "FIXED"
         review = read_review(self.report_dir)
+        carded = {x["title"] for x in review["cards"]}   # still needs something, like a restart
+        for f in findings:   # report.txt was written before fixing: a check whose fixes all went through is done
+            if f["status"] in ("WARN", "BAD") and f["title"] in fixed_titles and f["title"] not in carded:
+                f["status"] = "FIXED"
         self.cards = {x["id"]: x for x in review["cards"]}
         self.card_rows, self.queue_ids, self.bulk, self.count_cards = {}, [], None, False
         self.handled = set()
@@ -874,7 +875,7 @@ def scan_problem(lines):
         return "The phone wasn't found. Check the cable, unlock the phone, tap Allow, then press Scan again."
     if "Pairing didn't work" in text or "Couldn't connect" in text:
         return "The Wi-Fi connection didn't work. Check the numbers on the phone and try again."
-    if "Couldn't read the phone's app list" in text:
+    if "Couldn't read the phone's app list" in text or "The phone stopped answering during the scan" in text:
         return "The phone stopped answering. Unlock it, plug it in again, then press Scan again."
     if "More than one phone" in text:
         return "More than one phone is plugged in. Unplug the others and try again."

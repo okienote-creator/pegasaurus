@@ -105,7 +105,7 @@ def main():
             print("skip", name, e, file=sys.stderr)
             continue
         label = re.sub(r"\s*Indicators of Compromise\s*$", "", name, flags=re.I)
-        i = family(label, "spyware")
+        i = family(label, "malware" if label == "BTMOB" else "spyware")   # a criminal trojan, not a government's
         for k, v, _ in items:
             if k == "app:id": pkg.setdefault(v, i)
             elif k == "domain-name:value": dom.setdefault(v.lower(), i)

@@ -950,8 +950,10 @@ public class MainActivity extends Activity {
                     Prefs.setLastThreatUpdateTry(this, System.currentTimeMillis());
                     rep.append("✓ Spyware lists updated (").append(u).append(")\n");
                 } catch (Exception e) {
-                    rep.append("• Couldn't update the spyware lists (no internet?), used the built-in ones\n");
+                    rep.append("• Couldn't update the spyware lists (no internet?), used the ones already on this phone\n");
                 }
+                rep.append(LiveRules.update(this, true) == null ? "✓ Newest Pegasaurus threat rules loaded\n"
+                        : "• Couldn't get the newest Pegasaurus threat rules (no internet?)\n");
                 // 2. apps + settings
                 post(() -> step.setText("Step 2 of 5: checking every app and setting…"));
                 ScanResult r = new Scanner(this, m -> post(() -> detail.setText(m))).run();
@@ -1064,6 +1066,8 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 msg = "Couldn't update: " + e.getMessage();
             }
+            String why = LiveRules.update(this, true);
+            if (why != null) msg += ". Couldn't get the newest Pegasaurus threat rules: " + why;
             String m = msg;
             post(() -> {
                 Toast.makeText(this, m, Toast.LENGTH_LONG).show();

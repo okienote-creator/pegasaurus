@@ -53,6 +53,7 @@ final class ZeroClick {
             {"CVE-2025-54957", "Pixel audio decoder: zero-click through a Google Messages voice note (Project Zero)", "pixel", "2026-01-05"},
             {"CVE-2026-21385", "Qualcomm graphics/display, targeted attacks", "qualcomm", "2026-03-05"},
             {"CVE-2025-48595", "Android Framework (Android 14-16), targeted attacks", "all", "2026-06-01"},
+            {"CVE-2026-58704", "Pixel cellular modem: someone nearby can attack it without you tapping anything", "pixel", "2026-09-05"},
     };
     /**
      * Same layout, but the "used in real attacks" note comes from security researchers, not (yet) from Google, Samsung,
@@ -63,8 +64,24 @@ final class ZeroClick {
             {"CVE-2026-43499", "Linux kernel \"GhostLock\" bug that gives an app full (root) control", "all", "2026-11-05", "ESET"},
             {"CVE-2026-43284", "Linux kernel \"Dirty Frag\" bug in the network encryption (IPsec) code", "all", "2026-11-05", "ESET"},
     };
-    /** WeChat fixed the Candiru "BADFRIEND" zero-click bug in 8.0.80 (Citizen Lab, Dec 17 2026). */
-    static final String WECHAT = "com.tencent.mm", WECHAT_FIXED = "8.0.80";
+    /**
+     * Apps with a bug used in real attacks: package, name, first fixed version, what the bug does.
+     * WeChat: Candiru "BADFRIEND" (Citizen Lab, Dec 17 2026). WhatsApp: CVE-2026-23871 (Meta; in CISA's exploited list since Dec 9 2026).
+     * Keep the same list in pc/pegasaurus.py (APP_FIXES).
+     */
+    static final String WA_BUG = "has a bug that let attackers learn a person's internet address (IP), which gives away their rough "
+            + "location, just by sending a crafted message (CVE-2026-23871; the US government confirmed real attacks in December 2026)";
+    static final String[][] APP_FIXES = {
+            {"com.tencent.mm", "WeChat", "8.0.80", "has a bug that spyware from Candiru used to break into phones without the "
+                    + "person tapping anything (Citizen Lab, December 2026)"},
+            {"com.whatsapp", "WhatsApp", "2.26.17.4", WA_BUG},
+            {"com.whatsapp.w4b", "WhatsApp Business", "2.26.17.4", WA_BUG},
+    };
+    /**
+     * Newest Chromium bug in CISA's exploited list: CVE-2026-125350, fixed in 157.0.8103.50. The last number is left out because
+     * Android's build can differ from the desktop one there. Keep the same as CHROMIUM_FIXED in pc/pegasaurus.py.
+     */
+    static final String CHROMIUM_FIXED = "157.0.8103";
 
     /** Compares dotted version numbers by their numbers ("8.0.9" < "8.0.80"); anything after the numbers is ignored. Null if unreadable. */
     static Integer compareVersions(String a, String b) {
@@ -140,20 +157,19 @@ final class ZeroClick {
             f.act(Act.open("Zero-click shields", new Intent(c, ZeroClickActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             r.findings.add(f);
         }
-        // WeChat: Candiru's "BADFRIEND" zero-click (Citizen Lab, Dec 17 2026) needs no tap; fixed in WeChat 8.0.80.
-        try {
-            PackageInfo wc = c.getPackageManager().getPackageInfo(WECHAT, 0);
-            Integer cmp = compareVersions(wc.versionName, WECHAT_FIXED);
-            if (cmp != null && cmp < 0 && (wc.applicationInfo == null || wc.applicationInfo.enabled)) {
-                Finding f = new Finding(Sev.MEDIUM, "Update WeChat (zero-click spyware bug)",
-                        "Your WeChat (version " + wc.versionName + ") has a bug that spyware from Candiru used to break into phones "
-                                + "without the person tapping anything (Citizen Lab, December 2026). WeChat " + WECHAT_FIXED
-                                + " fixes it. Update WeChat from the store you got it from, today.");
-                f.pkg = WECHAT;
-                f.act(new Act(Act.APP_INFO, "App info", WECHAT, null));
+        for (String[] x : APP_FIXES) {
+            try {
+                PackageInfo pi = c.getPackageManager().getPackageInfo(x[0], 0);
+                Integer cmp = compareVersions(pi.versionName, x[2]);
+                if (cmp == null || cmp >= 0 || (pi.applicationInfo != null && !pi.applicationInfo.enabled)) continue;
+                Finding f = new Finding(Sev.MEDIUM, "Update " + x[1] + " (bug used in real attacks)",
+                        "Your " + x[1] + " (version " + pi.versionName + ") " + x[3] + ". Version " + x[2] + " fixes it. Update "
+                                + x[1] + " from the store you got it from, today.");
+                f.pkg = x[0];
+                f.act(new Act(Act.APP_INFO, "App info", x[0], null));
                 Scanner.findingFor(r, f);
-            }
-        } catch (Exception ignored) { }   // not installed
+            } catch (Exception ignored) { }   // not installed
+        }
         // Browser engine: Predator and other spyware use Chrome/WebView zero-days, fixed through the Play Store, not the patch.
         PackageInfo wv = null;
         try { wv = android.webkit.WebView.getCurrentWebViewPackage(); } catch (Throwable ignored) { }
@@ -164,7 +180,17 @@ final class ZeroClick {
                 PackageInfo pi = c.getPackageManager().getPackageInfo(b[0], 0);
                 if (pi.applicationInfo == null || !pi.applicationInfo.enabled) continue;   // disabled = rolled back on purpose, not a risk
                 long days = (System.currentTimeMillis() - pi.lastUpdateTime) / 86_400_000L;
-                if (days > 45) {
+                Integer cmp = compareVersions(pi.versionName, CHROMIUM_FIXED);
+                if (cmp != null && cmp < 0) {
+                    Finding f = new Finding(days > 120 ? Sev.HIGH : Sev.MEDIUM, "Update " + b[1] + " (bug used in real attacks)",
+                            "Your " + b[1] + " (version " + pi.versionName + ") has a bug that a web page can use to run an attacker's code "
+                                    + "(CVE-2026-125350; the US government confirmed real attacks in November 2026). Spyware like "
+                                    + "Predator breaks in through the browser this way. Play Store → profile → Manage apps → Update all. "
+                                    + "If no update is offered, this Android version may be too old to get it.");
+                    f.pkg = b[0];
+                    f.act(new Act(Act.APP_INFO, "App info", b[0], null));
+                    Scanner.findingFor(r, f);
+                } else if (days > 45) {
                     Finding f = new Finding(days > 120 ? Sev.HIGH : Sev.MEDIUM, b[1] + " hasn't updated in " + days + " days",
                             "Spyware like Predator breaks in through the browser engine with a single link or even an ad. Google fixes "
                                     + "these attacks through Play Store updates of " + b[1] + " (version " + pi.versionName + " here). "

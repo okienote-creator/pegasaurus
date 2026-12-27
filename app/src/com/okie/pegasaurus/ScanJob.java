@@ -26,6 +26,7 @@ public class ScanJob extends JobService {
 
     static void schedule(Context c, boolean on) {
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        UpdateJob.schedule(c, on);
         if (!on) { js.cancel(JOB_ID); return; }
         JobInfo ji = new JobInfo.Builder(JOB_ID, new ComponentName(c, ScanJob.class))
                 .setPeriodic(24L * 60 * 60 * 1000)
@@ -56,6 +57,7 @@ public class ScanJob extends JobService {
             android.app.job.JobScheduler js = c.getSystemService(android.app.job.JobScheduler.class);
             if (js == null) return;
             if (js.getPendingJob(JOB_ID) == null) schedule(c, true);
+            if (js.getPendingJob(UpdateJob.JOB_ID) == null) UpdateJob.schedule(c, true);
             if (js.getPendingJob(WatchJob.JOB_ID) == null) WatchJob.schedule(c, true);
             if (js.getPendingJob(TripwireJob.JOB_ID) == null) { TripwireJob.schedule(c, true); TripwireJob.catchUp(c); }
         } catch (Exception ignored) { }
@@ -72,12 +74,7 @@ public class ScanJob extends JobService {
     static void runOnce(Context c) {
         ensureJobs(c);
         long now = System.currentTimeMillis();
-        ThreatDb db = ThreatDb.get(c);
-        if (now - db.updated > 7L * 86_400_000L && now - Prefs.lastThreatUpdateTry(c) > 86_400_000L) {
-            Prefs.setLastThreatUpdateTry(c, now);
-            try { ThreatDb.update(c); } catch (Exception ignored) { }
-        }
-        try { LiveRules.update(c, false); } catch (Throwable ignored) { }
+        UpdateJob.refresh(c, false);
         try { TrackerWatch.rearm(c); } catch (Throwable ignored) { }   // Bluetooth off/on drops the tracker watch
         JSONArray hist = Prefs.history(c);
         int lastHigh = 0;

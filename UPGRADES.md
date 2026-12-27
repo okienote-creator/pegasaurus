@@ -214,3 +214,34 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
   file fingerprints. Known spyware and monitoring apps always show the safety warning first and are never in "all".
   Things Android won't let a computer change (PIN, accounts, Play Protect, call forwarding) open on the right page.
 - 121. **Private results stay private:** scan reports, evidence and choices are in .gitignore.
+
+### Daily research, 2026-12-26
+- 122. **The daily phone update works now.** The app only accepts a rules file marked `"format": 1` and rules/rules.json never had
+  it, so every phone refused the update since 2.0. Fixed in the file itself, so phones that already have the app get it. build.sh
+  now stops if that mark is missing.
+- 123. **WhatsApp bug used in real attacks** (CVE-2026-23871, in CISA's exploited list since Dec 9 2026): one crafted message can
+  reveal your IP address, so your rough location. WhatsApp and WhatsApp Business older than 2.26.17.4 get "Update WhatsApp".
+- 124. **Chrome / WebView checked by version**, not only by age: older than 157.0.8103 has CVE-2026-125350 (CISA, Nov 10 2026).
+- 125. **Pixel modem bug** CVE-2026-58704 (CISA, Sep 16 2026; fixed in patch 2026-09-05) added to the zero-click list.
+- 126. **PC scan checks the same apps** (WhatsApp, WeChat, Chrome, WebView), with a button that opens each one's update page.
+- Checked, nothing to add: MVT and Echap spyware lists unchanged. Already covered: TZRat, GhostBroker, CorpMDM, RatHat, BADFRIEND,
+  PromptSpy, BTMOB. Left out because no source named the fixing Android patch: Linux CVE-2026-46300, -53362, -52910. Not read
+  (sites blocked from the build machine): Kaspersky's Keenadu app list, Samsung's December bulletin, Zscaler's report.
+- 127. **A half-failed list download can't erase spyware entries** (up to 8,498 in a test with the real lists). Lists that couldn't
+  be reached keep the copy already on the phone, the app says so, and it tries again the next day.
+- 128. **PROTECT ME and "Update threat list" also get the newest Pegasaurus rules** and say so if they couldn't. Before, only the
+  background job did, and it hid every failure.
+- 129. **Downloads get their own daily job** (UpdateJob): Android cuts background internet for apps that aren't opened for days, except
+  for jobs that ask for a network. The scan job still runs offline.
+- 130. **BTMOB is "spy malware", not "government-grade spyware"**: it's a criminal banking trojan, so it can be removed. Text from the
+  rules feed is also cleaned in the link checker.
+- 131. **PC: a phone that drops out mid-scan gives no verdict** ("The phone stopped answering, scan again"). Before, silence read as
+  clean and could end in "No known spyware was found". Known spyware found before the drop is still reported.
+- 132. **PC: every spyware list must load** before it says the full lists were checked. One loaded list used to be enough.
+- 133. **PC: the undo file is written before each change**, so closing the app or a power cut can't lose the way back.
+- 134. **PC: right answers for two old checks:** the texting app is read from Android's "role" (the old setting is stale since
+  Android 10), and apps that only listen inside the phone no longer count as "accepting connections from outside". Apps with
+  "android" in their name are no longer skipped there. Wireless debugging that was just fixed shows as fixed.
+- 135. **A frozen phone, a cut-off change, one failed list:** a check the phone never answers makes the PC scan say "couldn't fully
+  check"; a change that was interrupted keeps its undo line and says it may have gone through; a family app (FindMyKids, WiseMo)
+  can't turn into "stalkerware" when only the list that says so fails to download.
