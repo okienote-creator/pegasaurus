@@ -77,15 +77,22 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        front = false;
         Safety.watchRecording(this, false);
         super.onPause();
     }
 
-    private boolean genuineChecked;
+    private boolean genuineChecked, front;
+
+    /** SIM news is only marked as seen when a finished scan is really on the screen in front of the person. */
+    private void simShown() {
+        if (front && !scanning && !removing && removeQueue.isEmpty() && last != null) SimGuard.shown(this, last);
+    }
 
     @Override
     protected void onResume() {
         super.onResume();
+        front = true;
         Safety.apply(this);
         Safety.watchRecording(this, true);
         TrackerWatch.rearm(this);
@@ -105,6 +112,9 @@ public class MainActivity extends Activity {
         if (protectOnResume) { protectOnResume = false; protectAll(); }
         else if (rescanOnResume) { rescanOnResume = false; scan(); }
         else if (filesOnResume) { filesOnResume = false; if (FileScanner.hasAccess(this) && last != null) scanFiles(); }
+        // a background scan ran since this result: an alert must never open an old "nothing found" screen
+        else if (!scanning && !removing && last != null && Prefs.lastScanAt(this) > last.at) scan();
+        else simShown();
     }
 
     // ------------------------------------------------------------- scanning
@@ -139,6 +149,7 @@ public class MainActivity extends Activity {
                 scanning = false;
                 last = r;
                 render(r);
+                simShown();
             });
         }).start();
     }
@@ -1043,6 +1054,7 @@ public class MainActivity extends Activity {
                     if (ffr != null) lastFiles = ffr;
                     protectReport = rep.toString();
                     render(fin);
+                    if (toRemove.isEmpty()) simShown();   // otherwise a new scan follows the removals
                     if (toRemove.isEmpty()) keepAlive();   // Samsung battery sleep would silently stop the protection just turned on
                     if (!toRemove.isEmpty()) {
                         removeQueue.clear();

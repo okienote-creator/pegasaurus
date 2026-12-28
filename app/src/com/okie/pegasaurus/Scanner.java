@@ -732,7 +732,7 @@ final class Scanner {
                             + " That's someone else's server, which "
                             + "can watch it. Unless your work set this up, remove it."
                             + (fam != null ? " This server is on the known list for " + fam.name + "." : ""));
-            if (fam != null) f.knownThreat = true;
+            if (fam != null && !"watchware".equals(fam.type)) f.knownThreat = true;   // a family app is not spyware
             f.act(globalProxy ? fixOrOpen(Fixer.PROXY_OFF, "Open Wi-Fi settings", settings(Settings.ACTION_WIFI_SETTINGS))
                     : Act.open("Open Wi-Fi settings (tap your network → Proxy → None)", settings(Settings.ACTION_WIFI_SETTINGS)));
         }
@@ -742,7 +742,12 @@ final class Scanner {
         String dnsMode = global(cr, "private_dns_mode"), dnsHost = global(cr, "private_dns_specifier");
         if ("hostname".equals(dnsMode) && dnsHost != null && !dnsHost.isEmpty()) {
             ThreatDb.Family fam = db.matchDomain(dnsHost);
-            if (fam != null) {
+            if (fam != null && "watchware".equals(fam.type)) {
+                add(Sev.MEDIUM, "Your website lookups go to " + fam.name,
+                        "Private DNS is set to " + dnsHost + ", which belongs to " + fam.name + ", a family-monitoring app. "
+                                + "Whoever manages it can see every website you visit. Fine if you agreed to that.")
+                        .act(Act.open("Open network settings", settings(Settings.ACTION_WIRELESS_SETTINGS)));
+            } else if (fam != null) {
                 Finding f = add(Sev.HIGH, "Your website lookups go to a spyware server",
                         "Private DNS is set to " + dnsHost + ", which is on the known list for " + fam.name + ". "
                                 + "Whoever runs it sees every website you visit and can send you to fake ones.");

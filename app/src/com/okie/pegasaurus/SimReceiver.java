@@ -15,9 +15,7 @@ public class SimReceiver extends BroadcastReceiver {
         PendingResult pr = goAsync();
         new Thread(() -> {
             try {
-                java.util.List<String> fresh = SimGuard.recordNewSims(c);
-                if (!fresh.isEmpty())   // always noted for the app's own screen
-                    c.getSharedPreferences("sim_ids", Context.MODE_PRIVATE).edit().putString("alert", String.join("; ", fresh)).apply();
+                java.util.List<String> fresh = SimGuard.recordNewSims(c, false);   // always noted for the app's own screen
                 // ...but a notification only for people who turned on round-the-clock protection
                 if (!fresh.isEmpty() && Prefs.background(c)) {
                     ScanJob.notify(c, ScanJob.uniqueId(8), "⚠ Pegasaurus: a new SIM card was put in",

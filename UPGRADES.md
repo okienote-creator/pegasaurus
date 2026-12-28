@@ -245,3 +245,25 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
 - 135. **A frozen phone, a cut-off change, one failed list:** a check the phone never answers makes the PC scan say "couldn't fully
   check"; a change that was interrupted keeps its undo line and says it may have gone through; a family app (FindMyKids, WiseMo)
   can't turn into "stalkerware" when only the list that says so fails to download.
+
+## Daily research, 2026-12-27
+- 136. **Keenadu servers** (malware built into some cheap Android phones and tablets at the factory): 19 servers named by Sophos and
+  also by Kaspersky or the HaGeZi threat list, in the phone app, the PC scan and the live feed. Several imitate Google: gvvt1.com is
+  the malware's, gvt1.com (one v) is Google's.
+- Checked, nothing to add: MVT and Echap lists and CISA's exploited list (nothing new for Android) unchanged. Samsung's December
+  bulletin: no reports of its bugs being used in attacks. CorpMDM "Cargo Hijack" was already covered. No fingerprints or servers
+  could be read for RemControl (Group-IB) or Gangsta RAT (Zscaler).
+- 137. **Link check and web-traffic checks tell company websites from spyware servers.** After a list update, life360.com, bark.us and
+  others were called a "KNOWN SPYWARE SERVER". Family apps and phone-watching products are now named as what they are.
+- 138. **A SIM swap can't be swallowed any more.** One found by the background scan sends its own alert (before, Android 8-13 phones
+  could miss it). The news is saved the moment it's found and stays until it was really on the screen, even if Android stops the app
+  halfway or PROTECT ME scans twice. A SIM that's off for a while, or comes back, doesn't alarm again.
+- 139. **Browser bug check only compares Google's own WebView and Chrome versions**; other makers number theirs differently.
+- 140. **PC: honest deep scan and verdict.** System logs that never answer can't end in "No match"; a known spyware installer in
+  storage now reaches the verdict and the reports, not only its card.
+- 141. **PC: fixes survive a locked file or a short dropout.** Antivirus holding a saved spyware copy no longer hides that "Switch it
+  off" worked, a locked undo, log or results file never hides what was done or stops the other fixes, a change cut off by a loose cable keeps its way back, and an old
+  dropout no longer stops spyware from being switched off.
+- 142. **Tapping an alert never opens an old result.** If a background scan ran since the result on the screen, the app scans again
+  first. Before, an alert about new spyware or a SIM swap could open an old "No known spyware found" screen.
+- 143. **PC: a damaged system report can't crash the deep scan**; the main system logs are read instead.

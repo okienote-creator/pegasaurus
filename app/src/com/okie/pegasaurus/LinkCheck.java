@@ -80,7 +80,7 @@ final class LinkCheck {
             SCAM_WORD_RX[i] = Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(SCAM_WORDS[i]) + "s?(?![\\p{L}\\p{N}])");
     }
 
-    static Result check(String text, Function<String, String> knownBadDomain) {
+    static Result check(String text, Function<String, Known> knownBadDomain) {
         Result r = new Result();
         if (text == null) return r;
         String lower = text.toLowerCase(Locale.ROOT);
@@ -100,7 +100,7 @@ final class LinkCheck {
         return r;
     }
 
-    private static void checkUrl(String raw, Result r, Function<String, String> bad) {
+    private static void checkUrl(String raw, Result r, Function<String, Known> bad) {
         String u = raw.matches("(?i)^https?://.*") ? raw : "http://" + raw;
         String host, userInfo = null, path = "";
         try {
@@ -131,8 +131,8 @@ final class LinkCheck {
             looks = host;
         }
 
-        String fam = bad.apply(host);
-        if (fam != null) r.flag(3, shown + " is a KNOWN SPYWARE SERVER (" + fam + "). Don't open it.");
+        Known k = bad.apply(host);
+        if (k != null) r.flag(k.danger, shown + k.why);
         if (!foreign && (host.startsWith("xn--") || host.contains(".xn--"))) {
             String uni;
             try { uni = IDN.toUnicode(host); } catch (Exception e) { uni = host; }
@@ -173,10 +173,24 @@ final class LinkCheck {
             r.flag(2, "Asks for a login over an unencrypted (http) connection");
     }
 
+    /** What a listed site is. The lists also hold the ordinary websites of the companies that sell these apps. */
+    static final class Known {
+        final int danger; final String why;
+        Known(int danger, String why) { this.danger = danger; this.why = why; }
+        static Known of(ThreatDb.Family f) {
+            if ("watchware".equals(f.type)) return new Known(1, " belongs to " + f.name + ", an app families use to see where "
+                    + "someone is or what they do on their phone. It's a real company, but only use it if you agreed to be watched");
+            if (f.isStalkerware()) return new Known(2, " belongs to " + f.name + ", an app made for watching someone's phone. "
+                    + "Don't install anything from it");
+            return spyware(f.name);
+        }
+        static Known spyware(String name) { return new Known(3, " is a KNOWN SPYWARE SERVER (" + name + "). Don't open it."); }
+    }
+
     static String verdict(Result r) {
         switch (r.danger) {
             case 3: return "DANGEROUS: don't open this.";
-            case 2: return "Suspicious: very likely a scam or fake site.";
+            case 2: return "Suspicious: don't open this unless you're sure about it.";
             case 1: return "Be careful: some warning signs.";
             default: return r.links.isEmpty() ? "Nothing dangerous found." : "No warning signs found.";
         }

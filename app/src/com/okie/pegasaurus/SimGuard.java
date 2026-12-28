@@ -93,8 +93,39 @@ final class SimGuard {
 
     // ------------------------------------------------------------- SIM cards ever seen (catches a swap to the same carrier)
 
+    private static final String NEW_SIM = "A SIM card this phone has never had was put in", SIM_CHANGED = "Your SIM changed since the last scan";
+
+    private static android.content.SharedPreferences simPrefs(Context c) { return c.getSharedPreferences("sim_ids", Context.MODE_PRIVATE); }
+
+    /**
+     * SIM news is written down the moment it's found and stays until a scan the person really saw showed it, so a background
+     * scan, a second scan inside PROTECT ME, or Android stopping the app halfway can't swallow a SIM swap.
+     */
+    static synchronized void shown(Context c, ScanResult r) {
+        android.content.SharedPreferences p = simPrefs(c);
+        android.content.SharedPreferences.Editor e = p.edit();
+        for (Finding f : r.findings) {   // only what was on the screen: something newer may have come in since
+            if (NEW_SIM.equals(f.title) && String.join("\n", f.reasons).equals(p.getString("alert", ""))) e.remove("alert").remove("tell");
+            if (SIM_CHANGED.equals(f.title) && String.join("\n", f.reasons).equals(p.getString("change", ""))) e.remove("change").remove("tell");
+        }
+        e.apply();
+    }
+
+    /** True once when a scan found a SIM this phone hasn't had before, and nobody has been told yet. */
+    static boolean takeAlert(Context c) {
+        boolean tell = simPrefs(c).getBoolean("tell", false);
+        if (tell) simPrefs(c).edit().remove("tell").apply();
+        return tell;
+    }
+
+    /** Adds a line to the unseen SIM news (the newest 8 lines are kept). */
+    private static String addNews(String old, String more) {
+        List<String> l = new ArrayList<>(java.util.Arrays.asList((old.isEmpty() ? more : old + "\n" + more).split("\n")));
+        return String.join("\n", l.subList(Math.max(0, l.size() - 8), l.size()));
+    }
+
     /** Every SIM/eSIM card gets its own subscription id; a NEW id means a SIM card this phone has never had before. */
-    static java.util.List<String> recordNewSims(Context c) {
+    static synchronized java.util.List<String> recordNewSims(Context c, boolean fromScan) {
         java.util.List<String> fresh = new ArrayList<>();
         if (Build.VERSION.SDK_INT < 34) return fresh;
         try {
@@ -112,7 +143,12 @@ final class SimGuard {
                     fresh.add((s.isEmbedded() ? "eSIM" : "SIM card") + " from " + s.getCarrierName()
                             + (s.getSimSlotIndex() >= 0 ? " (slot " + (s.getSimSlotIndex() + 1) + ")" : " (not active)"));
             }
-            p.edit().putStringSet("ids", known).apply();
+            android.content.SharedPreferences.Editor e = p.edit().putStringSet("ids", known);
+            if (!fresh.isEmpty()) {   // together with the ids: either both are saved or neither
+                e.putString("alert", addNews(p.getString("alert", ""), String.join("\n", fresh)));
+                if (fromScan) e.putBoolean("tell", true);   // the instant watcher sends its own alert
+            }
+            e.commit();
         } catch (Exception ignored) { }
         return fresh;
     }
@@ -120,16 +156,14 @@ final class SimGuard {
     private static void newSimCards(Context c, ScanResult r) {
         if (Build.VERSION.SDK_INT < 34) return;
         r.checked.add("New SIM cards and eSIM profiles (even from the same carrier)");
-        java.util.List<String> fresh = recordNewSims(c);
-        android.content.SharedPreferences p = c.getSharedPreferences("sim_ids", Context.MODE_PRIVATE);
-        String alerted = p.getString("alert", "");   // found by the instant SIM watcher while the app was closed
-        if (!alerted.isEmpty()) { fresh.add(0, alerted); p.edit().remove("alert").apply(); }
-        if (fresh.isEmpty()) return;
-        Finding f = add(r, Sev.MEDIUM, "A SIM card this phone has never had was put in",
+        recordNewSims(c, true);
+        String news = simPrefs(c).getString("alert", "");   // from this scan, or an earlier one nobody saw
+        if (news.isEmpty()) return;
+        Finding f = add(r, Sev.MEDIUM, NEW_SIM,
                 "A new SIM or eSIM showed up. Fine if you got a new SIM or eSIM. If you didn't, someone may have moved your number "
                         + "or added an eSIM to receive your texts and codes: call your carrier from another phone and ask about any SIM "
                         + "change or eSIM transfer, then change your email and bank passwords.");
-        f.reasons.addAll(fresh);
+        f.reasons.addAll(java.util.Arrays.asList(news.split("\n")));
     }
 
     // ------------------------------------------------------------- screen shown somewhere else (Smart View, Miracast, HDMI)
@@ -264,14 +298,27 @@ final class SimGuard {
             }
             String fp = String.join("\n", now);
             String before = Prefs.simFingerprint(c);
-            if (!fp.isEmpty()) Prefs.setSimFingerprint(c, fp);   // an empty list (SIM still starting up) is never saved or compared
             if (before != null && before.contains(", #")) before = null;   // saved by an older version in the old format: start fresh, no false alarm
-            if (before != null && !before.isEmpty() && !fp.isEmpty() && !before.equals(fp)) {
-                Finding f = add(r, Sev.MEDIUM, "Your SIM changed since the last scan",
+            boolean changed = before != null && !before.isEmpty() && !fp.isEmpty() && !before.equals(fp);
+            android.content.SharedPreferences sp = simPrefs(c);
+            java.util.Set<String> seen = new java.util.HashSet<>(sp.getStringSet("slots", new java.util.HashSet<>()));
+            if (before != null) for (String l : before.split("\n")) if (!l.isEmpty()) seen.add(l);
+            android.content.SharedPreferences.Editor e = sp.edit();
+            if (changed) e.putString("change", addNews(sp.getString("change", ""),
+                    "Before: " + before.replace("\n", "; ") + "\nNow: " + fp.replace("\n", "; ")));
+            // alert only for a SIM never seen here: one that's off for a while or slow to start must not alarm again and again
+            // (Android 14+ has the better check in recordNewSims, and must not alarm twice)
+            if (Build.VERSION.SDK_INT < 34 && changed && !seen.containsAll(now)) e.putBoolean("tell", true);
+            seen.addAll(now);
+            e.putStringSet("slots", seen).commit();
+            // saved after the news above; an empty list (SIM still starting up) is never saved or compared
+            if (!fp.isEmpty()) Prefs.setSimFingerprint(c, fp);
+            String news = sp.getString("change", "");   // from this scan, or an earlier one nobody saw
+            if (!news.isEmpty()) {
+                Finding f = add(r, Sev.MEDIUM, SIM_CHANGED,
                         "A SIM or eSIM was added, removed or replaced. Fine if you did it. If you didn't, call your carrier from "
                                 + "another phone and ask whether a SIM change or eSIM transfer was made on your account.");
-                f.reasons.add("Before: " + (before.isEmpty() ? "no SIM" : before.replace("\n", "; ")));
-                f.reasons.add("Now: " + (fp.isEmpty() ? "no SIM" : fp.replace("\n", "; ")));
+                f.reasons.addAll(java.util.Arrays.asList(news.split("\n")));
             }
             if (!esims.isEmpty()) {
                 Finding f = add(r, Sev.INFO, esims.size() + " eSIM profile(s) on this phone",

@@ -1,8 +1,28 @@
 {
   "format": 1,
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "packages": {},
-  "domains": {},
+  "domains": {
+    "keepgo123.com": "Keenadu, malware built into some cheap phones",
+    "gsonx.com": "Keenadu, malware built into some cheap phones",
+    "fbsimg.com": "Keenadu, malware built into some cheap phones",
+    "tmgstatic.com": "Keenadu, malware built into some cheap phones",
+    "gbugreport.com": "Keenadu, malware built into some cheap phones",
+    "aifacecloud.com": "Keenadu, malware built into some cheap phones",
+    "goaimb.com": "Keenadu, malware built into some cheap phones",
+    "proczone.com": "Keenadu, malware built into some cheap phones",
+    "gvvt1.com": "Keenadu, malware built into some cheap phones",
+    "playstations.click": "Keenadu, malware built into some cheap phones",
+    "uscelluliar.com": "Keenadu, malware built into some cheap phones",
+    "gstatic2.com": "Keenadu, malware built into some cheap phones",
+    "glogstatic.com": "Keenadu, malware built into some cheap phones",
+    "ytimg2.com": "Keenadu, malware built into some cheap phones",
+    "gmsstatic.com": "Keenadu, malware built into some cheap phones",
+    "sliidee.com": "Keenadu, malware built into some cheap phones",
+    "newsroomlabss.com": "Keenadu, malware built into some cheap phones",
+    "fbgraph.com": "Keenadu, malware built into some cheap phones",
+    "dllpgd.click": "Keenadu, malware built into some cheap phones"
+  },
   "advisories": [
     {
       "title": "Update WhatsApp and Chrome today",

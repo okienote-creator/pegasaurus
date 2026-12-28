@@ -83,6 +83,10 @@ public class ScanJob extends JobService {
         boolean hadScan = Prefs.lastScanAt(c) > 0;
 
         Model.ScanResult r = new Scanner(c, null).run();
+        if (SimGuard.takeAlert(c))   // its own alert: it must not get lost behind the others
+            notify(c, uniqueId(8), "⚠ Pegasaurus: your SIM changed",
+                    "A SIM or eSIM was added, replaced or moved. If you didn't do this, call your carrier from another "
+                            + "phone now.", true);
 
         Set<String> added = new HashSet<>(r.packages);
         added.removeAll(before);

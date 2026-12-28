@@ -110,6 +110,12 @@ final class ThreatDb {
                     "cargo-portal-europe.com"},
             // CyberXTron, Dec 12 2026: RatHat (packages are in AppGuard.BAD; this is its server)
             {"RatHat", "malware", "", "", "indianoil.cc"},
+            // Sophos (Mar 2026), each also named by Kaspersky or on the HaGeZi threat list. Many are made to look like Google's:
+            // gvvt1.com is NOT Google's gvt1.com, ytimg2.com is NOT ytimg.com.
+            {"Keenadu", "malware", "built into some cheap phones and tablets at the factory", "",
+                    "keepgo123.com,gsonx.com,fbsimg.com,tmgstatic.com,gbugreport.com,aifacecloud.com,goaimb.com,"
+                            + "proczone.com,gvvt1.com,playstations.click,uscelluliar.com,gstatic2.com,glogstatic.com,ytimg2.com,"
+                            + "gmsstatic.com,sliidee.com,newsroomlabss.com,fbgraph.com,dllpgd.click"},
             // ESET, Feb 2026: github.com/eset/malware-ioc/tree/master/promptspy (first Android malware that asks Gemini what to tap)
             {"PromptSpy", "malware", "AI-driven (Gemini) spy malware",
                     "db7a1c352c7d1ac75e0ba31b71cf4b0e3304a22b8d0d636fa80b5d5095be1e00,"

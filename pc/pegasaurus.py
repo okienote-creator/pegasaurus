@@ -409,6 +409,12 @@ BUILTIN_IOCS = {
                                          "1f46k.sbs", "3gi8r.sbs", "v2.p9a.xyz", "v3.p9a.xyz", "v5.p9a.xyz")},
         "cargo-portal-europe.com": "CorpMDM Cargo Hijack (Cyble)",
         "indianoil.cc": "RatHat (CyberXTron)",
+        # look-alikes on purpose: gvvt1.com is not Google's gvt1.com, ytimg2.com is not ytimg.com
+        **{d: "Keenadu, built into some cheap phones at the factory (Kaspersky, Sophos)" for d in (
+            "keepgo123.com", "gsonx.com", "fbsimg.com", "tmgstatic.com", "gbugreport.com",
+            "aifacecloud.com", "goaimb.com", "proczone.com", "gvvt1.com", "playstations.click",
+            "uscelluliar.com", "gstatic2.com", "glogstatic.com", "ytimg2.com", "gmsstatic.com",
+            "sliidee.com", "newsroomlabss.com", "fbgraph.com", "dllpgd.click")},
         "mgardownload.com": "PromptSpy (ESET)",
         "m-mgarg.com": "PromptSpy (ESET)",
     },
@@ -732,6 +738,22 @@ def appop_fix(label, pkg, op, ops):
         return build(cur)
     cmds, undo = build(ops) or ([f"appops set {pkg} {op} deny"], [f"appops set {pkg} {op} allow"])
     return Fix(label, cmds, undo, False, prepare=prepare)
+
+
+KNOWN_FILES = "Known spyware installer files in your storage"
+
+
+def check_installers(adb, iocs, paths):
+    """(how many could be read, [known spyware ones], all paths) for the app installer files in the phone's storage."""
+    apks, known, read = [l for l in paths if l.startswith("/")], [], 0
+    for x in apks[:300]:
+        h = adb.sh(f"sha256sum {sh_quote(x)}", timeout=120).split()
+        if h and re.fullmatch(r"[0-9a-fA-F]{64}", h[0]):
+            read += 1
+            fam = iocs["file:hashes.sha256"].get(h[0].lower())
+            if fam:
+                known.append(f"{flat(x)}  ->  {fam}")
+    return read, known, apks
 
 
 def acc_remover(pkg):
@@ -1413,6 +1435,10 @@ class Scanner:
         self.add("App installer files in your storage", "warn" if apks else "ok",
                  "These installer files are sitting in your storage. If you don't know where they came "
                  "from, keep them for now (they may be evidence); save this report first." if apks else "No loose app installer files.", apks[:30])
+        self.installers = check_installers(a, self.iocs, apks)
+        if self.installers[1]:   # before the verdict and the report, so they say it too
+            self.add(KNOWN_FILES, "bad", "These files are installers for known spyware. That doesn't mean it's installed: the "
+                     "app checks above say that. " + STALKER_WARNING, self.installers[1], known=True)
 
         # 46 System properties from indicators
         prop_hits = [(f"{k} = {p[k]}", self.iocs["android-property:name"][k.lower()]) for k in p
@@ -1961,21 +1987,25 @@ def deep_scan(scanner, outdir):
     br = outdir / "bugreport.zip"
     adb.run("bugreport", str(br), timeout=1200)
     blobs = []
-    if br.exists() and zipfile.is_zipfile(br):
-        with zipfile.ZipFile(br) as z:
-            for info in z.infolist():
-                if info.file_size and info.file_size < 400 * 1024 * 1024:
-                    try:
-                        blobs.append((info.filename, z.read(info)))
-                    except Exception:
-                        pass
+    try:
+        if br.exists() and zipfile.is_zipfile(br):
+            with zipfile.ZipFile(br) as z:
+                for info in z.infolist():
+                    if info.file_size and info.file_size < 400 * 1024 * 1024:
+                        try:
+                            blobs.append((info.filename, z.read(info)))
+                        except Exception:
+                            pass
+    except (zipfile.BadZipFile, OSError):   # damaged on the way over: use the logs below instead
+        blobs = []
+    if blobs:
         source = f"Android system report ({br.stat().st_size >> 20} MB, {len(blobs)} files)"
     else:
         say("  The full report didn't come through; collecting the main system logs instead...")
         for cmd in ("logcat -d -b all", "dumpsys", "dumpsys package", "dumpsys activity", "dumpsys netstats detail",
                     "dumpsys dbinfo", "ps -A -o PID,PPID,USER,NAME,ARGS", "getprop", "ls -laR /data/local/tmp",
                     "cat /proc/net/tcp /proc/net/tcp6 /proc/net/udp"):
-            blobs.append((cmd, adb.run("shell", cmd, timeout=600).encode("utf-8", "replace")))
+            blobs.append((cmd, adb.sh(cmd, timeout=300).encode("utf-8", "replace")))
         source = "system logs and service dumps"
     tokens, names = set(), set()
     for _, data in blobs:
@@ -2089,7 +2119,7 @@ def apply_fixes(scanner, outdir, assume_safe=True, auto_remove=False, everything
         _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remove, everything, uninstall)
     finally:
         if undo:   # whatever happened, every change that was made can still be undone
-            _write_undo(outdir, undo, adb)
+            _keep_undo(outdir, undo, adb)
         else:   # planned lines only: nothing was changed, so there's nothing to undo
             try:
                 (outdir / "undo-commands.txt").unlink()
@@ -2154,7 +2184,12 @@ def _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remo
                 continue
             fx.commands, fx.undo = ready
         # on disk before the change: closing the app or a power cut right after it can't lose the way back
-        _write_undo(outdir, undo + list(fx.undo), adb, quiet=True)
+        try:
+            _write_undo(outdir, undo + list(fx.undo), adb, quiet=True)
+        except OSError as e:
+            say(c(f"  FAILED, nothing was changed by this step: {fx.label} (couldn't save the undo file: {flat(e)[:120]})", "31"))
+            continue
+        adb.lost = False   # an earlier short dropout says nothing about this step
         try:
             for i, cmd in enumerate(fx.commands):
                 out, err, rc = adb.sh_full(cmd)
@@ -2165,6 +2200,10 @@ def _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remo
                         out2, err2, rc2 = adb.sh_full(f"pm disable-user --user 0 {fx.app}")
                         if not failed(out2, err2, rc2):
                             say(c(f"  couldn't uninstall it ({msg}), so it was switched off instead: {fx.app}", "33"))
+                            undo.append(f"pm enable {fx.app}")
+                        elif rc2 is None or adb.lost:
+                            say(c(f"  FAILED: {fx.label} ({msg}). The phone stopped answering, so the app may or may not have "
+                                  "been switched off. The undo file can put it back.", "31"))
                             undo.append(f"pm enable {fx.app}")
                         else:
                             say(c(f"  FAILED, nothing was changed: {fx.label} ({msg}). Remove its device-admin rights in "
@@ -2207,7 +2246,7 @@ def _after_fixes(scanner, outdir, undo, everything, over_wifi):
 
     say("")
     if everything or over_wifi:
-        _write_undo(outdir, undo, adb)
+        _keep_undo(outdir, undo, adb)
         if over_wifi:
             say("Wireless debugging was left on because you're using it. Turn it off in Developer options when "
                 "you're done.")
@@ -2216,12 +2255,12 @@ def _after_fixes(scanner, outdir, undo, everything, over_wifi):
         return
     if ask("Last step: turn off USB debugging now? (You'll need to turn it back on to scan again.)"):
         undo.append("(turn USB debugging back on in Settings > Developer options)")
-        _write_undo(outdir, undo, adb)
+        _keep_undo(outdir, undo, adb)
         adb.sh("settings put global development_settings_enabled 0")
         adb.sh("settings put global adb_enabled 0")
         say("USB debugging and developer options are now off.")
         return
-    _write_undo(outdir, undo, adb)
+    _keep_undo(outdir, undo, adb)
 
 
 def adb_line(adb, *args):
@@ -2235,16 +2274,41 @@ def adb_line(adb, *args):
     return "'" + path.replace("'", "'\\''") + "' " + " ".join(shlex.quote(x) for x in rest)
 
 
+def _undo_line(adb, x):
+    return (x if isinstance(x, str) and x.startswith("(") else
+            adb_line(adb, *x) if isinstance(x, tuple) else adb_line(adb, "shell", x))
+
+
+def write_retry(p, text):
+    """OneDrive or antivirus can hold a file for a moment on Windows: try again for a few seconds, then give up."""
+    for i in range(6):
+        try:
+            return p.write_text(text, "utf-8")
+        except OSError:
+            if i == 5:
+                raise
+            time.sleep(0.5)
+
+
+def _keep_undo(outdir, undo, adb):
+    """The final undo file; if the PC won't let it be saved, the lines go on the screen instead. Never stops the run."""
+    try:
+        _write_undo(outdir, undo, adb)
+    except OSError as e:
+        say(c(f"Couldn't save the undo file ({flat(e)[:120]}). To undo, run these with the phone plugged in:", "31"))
+        for x in undo:
+            say("  " + _undo_line(adb, x))
+
+
 def _write_undo(outdir, undo, adb=None, quiet=False):
     if undo:
         outdir.mkdir(parents=True, exist_ok=True)
         p = outdir / "undo-commands.txt"
-        lines = [x if isinstance(x, str) and x.startswith("(") else
-                 adb_line(adb, *x) if isinstance(x, tuple) else adb_line(adb, "shell", x) for x in undo]
-        p.write_text("To undo a change, copy its line into a terminal and run it, with the phone plugged in.\n"
+        lines = [_undo_line(adb, x) for x in undo]
+        write_retry(p, "To undo a change, copy its line into a terminal and run it, with the phone plugged in.\n"
                      "On Windows use Command Prompt (not PowerShell: it changes parts of these lines before adb sees them).\n"
                      "If more than one phone is connected, add -s and the phone's serial after adb.\n"
-                     "Lines in brackets are steps you do by hand.\n\n" + "\n".join(lines) + "\n", "utf-8")
+                     "Lines in brackets are steps you do by hand.\n\n" + "\n".join(lines) + "\n")
         if not quiet:
             say(f"How to undo each change that worked: {p}")
 
@@ -2414,19 +2478,11 @@ def run_helpers(scanner, outdir, cards):
     """Read-only. Looks up by itself what the report used to ask the person to look up. Returns [(status, text)]."""
     adb, notes = scanner.adb, []
     say("\nHelpers: checking the phone's settings pages for you. Don't touch the phone for a minute...")
-    # installer files in storage: compare each with the spyware fingerprints
-    apks = [l for l in adb.sh("find /sdcard/ -maxdepth 4 -iname '*.apk' 2>/dev/null").splitlines() if l.startswith("/")]
+    # installer files in storage: the scan already compared each with the spyware fingerprints
+    read, known, apks = getattr(scanner, "installers", None) or (0, [], [])
     if apks:
-        known, read = [], 0
-        for x in apks[:300]:
-            h = adb.sh(f"sha256sum {sh_quote(x)}", timeout=120).split()
-            if h and re.fullmatch(r"[0-9a-fA-F]{64}", h[0]):
-                read += 1
-                fam = scanner.iocs["file:hashes.sha256"].get(h[0].lower())
-                if fam:
-                    known.append(f"{flat(x)}  ->  {fam}")
         if known:
-            cards.append(card("files", "BAD", "Known spyware installer files in your storage", known,
+            cards.append(card("files", "BAD", KNOWN_FILES, known,
                               [btn("save_files", "Save copies as evidence", "/sdcard")]))
         elif not full_lists(scanner.iocs):
             notes.append(("skip", f"{read} app installer file(s) in your storage: couldn't fully check them, the "
@@ -2615,9 +2671,25 @@ def write_review(scanner, outdir, args):
 
 def evidence_log(outdir, lines):
     outdir.mkdir(parents=True, exist_ok=True)
-    with open(outdir / "evidence-log.txt", "a", encoding="utf-8") as f:
-        f.write(f"[{dt.datetime.now().astimezone().isoformat(timespec='seconds')}]\n" +
-                "".join(f"  {flat(x)}\n" for x in lines) + "\n")
+    text = (f"[{dt.datetime.now().astimezone().isoformat(timespec='seconds')}]\n" +
+            "".join(f"  {flat(x)}\n" for x in lines) + "\n")
+    for i in range(6):   # OneDrive or antivirus can hold the file for a moment
+        try:
+            with open(outdir / "evidence-log.txt", "a", encoding="utf-8") as f:
+                f.write(text)
+            return
+        except OSError:
+            if i == 5:
+                raise
+            time.sleep(0.5)
+
+
+def soft_log(outdir, lines):
+    """After a change: a locked log file must not hide the result."""
+    try:
+        evidence_log(outdir, lines)
+    except OSError as e:
+        say(f"Couldn't write evidence-log.txt ({flat(e)[:120]}).")
 
 
 def fingerprint(folder):
@@ -2627,9 +2699,13 @@ def fingerprint(folder):
     for p in sorted(Path(folder).rglob("*")) if Path(folder).exists() else []:
         if p.is_file():
             h = hashlib.sha256()
-            with open(p, "rb") as f:
-                for b in iter(lambda: f.read(1 << 20), b""):
-                    h.update(b)
+            try:
+                with open(p, "rb") as f:
+                    for b in iter(lambda: f.read(1 << 20), b""):
+                        h.update(b)
+            except OSError as e:   # antivirus on the PC often locks or removes a saved spyware file
+                out.append(f"couldn't read {p.name} (your antivirus may have locked or removed it): {flat(e)[:120]}")
+                continue
             out.append(f"saved {p.name}  sha256 {h.hexdigest()}")
     return out
 
@@ -2719,7 +2795,8 @@ def do_action(adb, outdir, b):
                      [f"accessibility: {x}" for x in now["acc"]] + [f"notifications: {x}" for x in now["nls"]] +
                      [f"way back: {x}" for _, back in steps for x in back])
         for cmd, back in steps:
-            if not failed(*adb.sh_full(cmd)):
+            res = adb.sh_full(cmd)
+            if not failed(*res) or res[2] is None or adb.lost:   # no answer: it may have gone through, so keep the way back
                 undo.extend(back)
         n = len(powers_left(now))
         try:
@@ -2846,7 +2923,7 @@ def run_do(args):
         db = load_json(TRUSTED, {})
         db[review["phone"]] = sorted(set(db.get(review["phone"], [])) | {cd["trust"]})
         TRUSTED.write_text(json.dumps(db, indent=1), "utf-8")
-        evidence_log(outdir, [f"{cd['title']} ({cd['id']}): you said it's yours. Kept."])
+        soft_log(outdir, [f"{cd['title']} ({cd['id']}): you said it's yours. Kept."])
         return result(True, "Kept. Pegasaurus won't ask again unless it changes.")
     adb_path = find_adb(args.adb)
     run_tool([adb_path, "start-server"])
@@ -2858,20 +2935,23 @@ def run_do(args):
     if verb == "undo":
         cmds = review["done"].get(cd["id"], [])
         bad = [x for x in cmds if failed(*adb.sh_full(x))]
-        evidence_log(outdir, [f"{cd['title']} ({cd['id']}): put back."] + [f"undo: {x}" for x in cmds] +
+        soft_log(outdir, [f"{cd['title']} ({cd['id']}): put back."] + [f"undo: {x}" for x in cmds] +
                      [f"FAILED: {x}" for x in bad])
         if not bad:
             review["done"].pop(cd["id"], None)
-            path.write_text(json.dumps(review, indent=1), "utf-8")
+            try:
+                write_retry(path, json.dumps(review, indent=1))
+            except OSError:
+                pass   # the button stays; putting it back twice does no harm
         return result(not bad, "Put back the way it was." if not bad else f"{len(bad)} part(s) couldn't be put back.",
                       undo=bool(bad))
     try:
         b = cd["buttons"][int(args.do.rpartition(":")[2])]
     except (ValueError, IndexError):
         return result(False, "Unknown button.")
-    evidence_log(outdir, [f"{cd['title']} ({cd['id']}): you pressed \"{b['label']}\"."] +
-                 [f"found: {r}" for r in cd["reasons"]])
     try:
+        evidence_log(outdir, [f"{cd['title']} ({cd['id']}): you pressed \"{b['label']}\"."] +
+                     [f"found: {r}" for r in cd["reasons"]])
         ok, msg, undo = do_action(adb, outdir, b)
     except PhoneLost as e:   # before anything was changed
         ok, msg, undo = False, f"The phone didn't answer ({flat(e)[:120]}), so nothing was changed. Try again.", []
@@ -2879,9 +2959,14 @@ def run_do(args):
         ok, msg, undo = False, f"Couldn't save the evidence ({flat(e)[:120]}), so nothing was changed.", []
     if undo:   # newest change is undone first
         review["done"][cd["id"]] = undo + review["done"].get(cd["id"], [])
-        path.write_text(json.dumps(review, indent=1), "utf-8")
+        try:
+            write_retry(path, json.dumps(review, indent=1))
+        except OSError:   # the change was made: never hide that behind a locked file
+            msg += (" The undo button couldn't be saved (another program is holding the file). The way back is in "
+                    "evidence-log.txt in the report folder.")
+            review["done"].pop(cd["id"], None)
     where = outdir / "evidence" / ("files" if b["act"] == "save_files" else cd["pkg"] or "none")
-    evidence_log(outdir, [f"result: {'OK' if ok else 'NOT DONE'}: {msg}"] + [f"undo: {x}" for x in undo] +
+    soft_log(outdir, [f"result: {'OK' if ok else 'NOT DONE'}: {msg}"] + [f"undo: {x}" for x in undo] +
                  (fingerprint(where) if b["act"] in ("restrict", "disable", "save_files") else []))
     result(ok, msg, undo=bool(review["done"].get(cd["id"])), opened=b["act"] == "open")
 

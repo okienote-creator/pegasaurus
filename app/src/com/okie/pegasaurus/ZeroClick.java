@@ -180,7 +180,9 @@ final class ZeroClick {
                 PackageInfo pi = c.getPackageManager().getPackageInfo(b[0], 0);
                 if (pi.applicationInfo == null || !pi.applicationInfo.enabled) continue;   // disabled = rolled back on purpose, not a risk
                 long days = (System.currentTimeMillis() - pi.lastUpdateTime) / 86_400_000L;
-                Integer cmp = compareVersions(pi.versionName, CHROMIUM_FIXED);
+                // other makers number their own WebView differently: only Google's numbers can be compared
+                Integer cmp = b[0].matches("com\\.(google\\.android\\.webview|android\\.webview|android\\.chrome)")
+                        ? compareVersions(pi.versionName, CHROMIUM_FIXED) : null;
                 if (cmp != null && cmp < 0) {
                     Finding f = new Finding(days > 120 ? Sev.HIGH : Sev.MEDIUM, "Update " + b[1] + " (bug used in real attacks)",
                             "Your " + b[1] + " (version " + pi.versionName + ") has a bug that a web page can use to run an attacker's code "

@@ -51,8 +51,9 @@ public class LinkCheckActivity extends StepActivity {
         if (txt.length() > 4000) txt = txt.substring(0, 4000);   // keeps the check instant, whatever gets pasted or shared
         LinkCheck.Result r = LinkCheck.check(txt, h -> {
             ThreatDb.Family f = db.matchDomain(h);
-            if (f != null) return f.name;
-            return LiveRules.domainReason(this, h);
+            if (f != null) return LinkCheck.Known.of(f);
+            String why = LiveRules.domainReason(this, h);
+            return why == null ? null : LinkCheck.Known.spyware(why);
         });
         out.removeAllViews();
         int color = r.danger >= 3 ? 0xFFC62828 : r.danger == 2 ? 0xFFE65100 : r.danger == 1 ? 0xFFF9A825 : 0xFF2E7D32;
