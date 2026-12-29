@@ -90,7 +90,7 @@ final class ThreatDb {
     /**
      * Built-in malware fingerprints and servers from research published after the MVT/Echap lists were last read.
      * Like MERCENARY, these are added on every load, so a downloaded update can never drop them.
-     * {family, type, also-known-as / confidence note, app file SHA-256s, servers}. Sources in each comment.
+     * {family, type, also-known-as / confidence note, app file SHA-256s, servers, and optionally exact package names}. Sources in each comment.
      */
     static final String[][] EXTRA = {
             // ESET, Dec 17 2026: github.com/eset/malware-ioc/tree/master/darkswordbroker_ghostbroker (fake trading app that roots the phone)
@@ -109,7 +109,18 @@ final class ThreatDb {
                             + "61954bab16df91e7a1c940a2bdd5a5cf3c61b529a7c75a5ff21ac78f15c61a86",
                     "cargo-portal-europe.com"},
             // CyberXTron, Dec 12 2026: RatHat (packages are in AppGuard.BAD; this is its server)
-            {"RatHat", "malware", "", "", "indianoil.cc"},
+            // plus Zimperium, Sep 2026: github.com/Zimperium/IOC/tree/master/2026-09-RatHat
+            {"RatHat", "malware", "", "", "indianoil.cc,adidasabc.com,xiongmaocs.help,xiongmaocs.mom,xiongmaocs.pics,uuokxx.com,andxxxo.com,"
+                    + "blackcat880.shop,cheng770.cyou,fjbjwgyuyftg.qpon,niaotong2.top,heilongyk.top,gpgmk.com,"
+                    + "krgdef.cn,etlva.cn,terh5.cn"},
+            // Bitdefender 2026: comes inside the system software of some cheap phones, installs and removes other apps
+            {"Midnight Mimosa", "malware", "built into some cheap phones at the factory", "", "",
+                    "com.android.system.lite,com.android.sys.prot,com.android.sys.gmsprot,com.android.sys.bcprot"},
+            // Google, 2026: the backdoor in some Android TV boxes
+            {"XCPE", "malware", "built into some Android TV boxes at the factory", "", "", "x.cpe,com.abc.nexus,com.android.system.ntp"},
+            // Lookout, Jul 2025: MuddyWater (Iranian state group), fake VPN apps spread on Telegram
+            {"DCHSpy", "spyware", "fake Earth VPN, Comodo VPN and Hide VPN apps; MuddyWater", "", "",
+                    "com.earth.earth_vpn,com.comodoapp.comodovpn,com.hv.hide_vpn"},
             // Sophos (Mar 2026), each also named by Kaspersky or on the HaGeZi threat list. Many are made to look like Google's:
             // gvvt1.com is NOT Google's gvt1.com, ytimg2.com is NOT ytimg.com.
             {"Keenadu", "malware", "built into some cheap phones and tablets at the factory", "",
@@ -221,6 +232,11 @@ final class ThreatDb {
             if (i < 0) { families.add(new Family(m[0], m[1], m[2])); i = families.size() - 1; }
             for (String h : m[3].split(",")) if (!h.trim().isEmpty()) sha.put(h.trim().toLowerCase(Locale.ROOT), i);
             for (String d : m[4].split(",")) if (!d.trim().isEmpty()) dom.put(d.trim().toLowerCase(Locale.ROOT), i);
+            // no exemption for the maker's own signing key here: some of these are built in by the maker
+            if (m.length > 5) for (String p : m[5].split(",")) {
+                String k = p.trim().toLowerCase(Locale.ROOT);
+                pkg.put(k, i);
+            }
         }
     }
 

@@ -50,6 +50,44 @@ final class AppGuard {
         // CyberXTron, Dec 12 2026. (com.shell.a and com.service.util were left out: too generic, other apps could share them.)
         bad("RatHat remote-control trojan (fake Indian Oil / government and bank apps, 2026)",
                 "com.pnzy.smqpt.dkjtxg", "com.yoiloc.tbojrf", "com.xyt.wbpazt.fzggu.vjyddp", "com.node.quick.pure");
+        // Daily research Dec 28 2026: each name is in the researchers' own report or in two separate sources
+        bad("Manic: banking trojan and spyware (ThreatFabric, 2026)",
+                "tech.intel.dialer.updater", "org.honor.secure.helper", "tech.apple.dialer.scheduler",
+                "org.lenovo.storage.processor", "dev.huawei.media.helper", "io.motorola.secure.executor");
+        bad("ArcticRAT: remote-control spy trojan (Zimperium, Nov 2026)",
+                "net.iceflow.arcticlink", "net.frostlink.iceforge");
+        bad("Godfather Tech: remote-control and bank-fraud kit (CloudSEK, Nov 2026)",
+                "com.tool.move.good", "com.acjvxogy.dfmtdk", "com.se.lfi.p01");
+        bad("TrickMo: banking trojan (ThreatFabric, 2026)",
+                "com.app16330.core20461", "com.app15318.core1173", "uncle.collop416.wifekin78",
+                "nibong.lida531.butler836");
+        bad("Oblivion RAT: spy kit sold to criminals (iVerify, 2026)",
+                "com.oblivion.client");
+        bad("MoYu / BADBOX 2.0: sideloaded TV apps that rent out your internet to strangers (Deepfield, 2026)",
+                "com.android.tigertv", "com.android.tigersport", "com.android.mioplus",
+                "com.android.miosport", "com.android.vo_vivo", "com.android.vo_fixture");
+        // Doctor Web: github.com/DoctorWebLtd/malware-iocs (Android.MagicAd.1). Ad malware, not spyware, so "check", not an alarm.
+        for (String p : new String[]{
+                "com.aerovia.mobile", "com.anime.wallpapers.aesthetic", "com.billhub.apps",
+                "com.blockstorm.puzzle.adventure", "com.bloodp.recorder.pressure", "com.bp.bloodpressure.healthtraker",
+                "com.bp.logandiary.life", "com.brainularapp.brainular", "com.chaithu.foodorder",
+                "com.chatapp.twig", "com.corepulse.checkapps", "com.dogbee.linesaver",
+                "com.finaldefense.Undeadman", "com.fruit.blender.maker", "com.funbees.pighub",
+                "com.gamesland.platform", "com.heartrate.healthtrack.rate.analyzer", "com.jump.boy.funplay",
+                "com.line.protection.puppyrescue", "com.mobiledeviceinfo.mobiledeviceinfoapp", "com.mushawara.iq",
+                "com.onetower.defense.idle", "com.paperhub.festivals", "com.peacecore.apps",
+                "com.pekRacingTraffice.Offroad", "com.pekRacingTraffice.OffroadJeep", "com.pekRacingTraffice.RacerATV",
+                "com.playall.video4k", "com.power.cleanup.pro", "com.quickcommander.filehome.manager",
+                "com.rhythmball.music.runner", "com.shortdrama.watchhigh", "com.simple.pdfviewer.reader.app",
+                "com.snakearena.survival", "com.supermax.clenauppro", "com.track.app.base",
+                "com.ultimate.highway.racer", "com.uptwo.cleanup.master", "com.utility.localweather",
+                "com.water.sorting.funpuzzle", "com.weather.reportandforcast", "com.weathersense.livenow",
+                "com.ytapp.pythonlife", "com.zombieattack.defense", "indianbhabhi.livechat.dating"})
+            MAYBE.put(p, "Doctor Web found the MagicAd ad malware in this app: it pushes ads over other apps even when Android "
+                    + "should stop it. A newer version may be clean, but uninstalling it is safest");
+        MAYBE.put("com.core.services", "a new spy app that calls itself \"File Manager\" (found Dec 26 2026) uses this exact name: "
+                + "it can watch the camera and screen and read texts. The name is plain enough that another app could share it. "
+                + "If you didn't install it on purpose, uninstall it");
         // Lower confidence: named by a third party, not in ESET's own indicator file (github.com/eset/malware-ioc, darkswordbroker_ghostbroker)
         MAYBE.put("com.auroraex.app", "GhostBroker (ESET, Dec 2026: a fake AuroraEx trading app that roots the phone and streams "
                 + "the screen). This package name was reported by a third party, not by ESET itself, so it may be the real "

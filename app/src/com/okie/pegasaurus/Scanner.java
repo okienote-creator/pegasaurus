@@ -867,8 +867,8 @@ final class Scanner {
     // ------------------------------------------------------------- app checks
 
     private void checkApps(List<AppRecord> apps) {
-        Set<String> lastPkgs = Prefs.lastPackages(c);
-        Map<String, Set<String>> lastGrants = Prefs.lastGrants(c);
+        Set<String> lastPkgs = Prefs.seenPackages(c);
+        Map<String, Set<String>> lastGrants = Prefs.seenGrants(c);
         boolean firstScan = Prefs.lastScanAt(c) == 0;
         DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
 
@@ -1193,7 +1193,11 @@ final class Scanner {
             f.reasons.add("You said you set this up yourself. It still reports what this phone does to whoever controls it.");
         } else if (trusted.contains(a.pkg)) f.reasons.add("You marked this app as trusted, but it is on the spyware list, so it stays flagged.");
         if (admin) f.reasons.add("It is a device administrator: turn that off first (Settings → Security → Device admin apps), then uninstall.");
-        f.act(new Act(Act.UNINSTALL, "Uninstall", a.pkg, null));
+        if (malware && a.system) {   // Android has no way to uninstall these: don't offer a button that can't work
+            f.detail = "Researchers caught this exact malware built into some cheap phones and TV boxes before they're sold. It can't be "
+                    + "uninstalled from here. The Pegasaurus PC app can switch it off, but the safest choice is to stop using this "
+                    + "device for banking, email and passwords, and to return or replace it.";
+        } else f.act(new Act(Act.UNINSTALL, "Uninstall", a.pkg, null));
         f.act(new Act(Act.APP_INFO, "App info", a.pkg, null));
         if (!bad) f.act(new Act(Act.TRUST, "I set this up myself", a.pkg, null));
     }

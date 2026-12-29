@@ -18,7 +18,7 @@ public class SimReceiver extends BroadcastReceiver {
                 java.util.List<String> fresh = SimGuard.recordNewSims(c, false);   // always noted for the app's own screen
                 // ...but a notification only for people who turned on round-the-clock protection
                 if (!fresh.isEmpty() && Prefs.background(c)) {
-                    ScanJob.notify(c, ScanJob.uniqueId(8), "⚠ Pegasaurus: a new SIM card was put in",
+                    ScanJob.tell(c, ScanJob.uniqueId(8), "⚠ Pegasaurus: a new SIM card was put in",
                             "A SIM or eSIM this phone has never had just appeared. If you didn't do this, call your carrier from "
                                     + "another phone now.", true);
                 }

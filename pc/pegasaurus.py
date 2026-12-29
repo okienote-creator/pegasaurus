@@ -44,6 +44,8 @@ EXTRA_IOCS = {
     "Stalkerware (Echap stalkerware-indicators)":
         "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/stalkerware.stix2",
 }
+# The same list in Echap's own format: it says which addresses are a seller's website and which ones a spy app reports to.
+ECHAP_SITES = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml"
 FALLBACK_IOCS = {
     "NSO Group Pegasus":
         "https://raw.githubusercontent.com/AmnestyTech/investigations/master/2021-07-18_nso/pegasus.stix2",
@@ -331,6 +333,7 @@ class IocSet(dict):
     the lists couldn't be downloaded and there was no saved copy: then only BUILTIN_IOCS is in it)."""
     nfiles = 0
     missing = ()   # lists that couldn't be downloaded and have no saved copy
+    sites = frozenset()   # ordinary websites of companies that sell stalkerware
 
 
 def full_lists(iocs):
@@ -409,6 +412,10 @@ BUILTIN_IOCS = {
                                          "1f46k.sbs", "3gi8r.sbs", "v2.p9a.xyz", "v3.p9a.xyz", "v5.p9a.xyz")},
         "cargo-portal-europe.com": "CorpMDM Cargo Hijack (Cyble)",
         "indianoil.cc": "RatHat (CyberXTron)",
+        **{d: "RatHat (Zimperium)" for d in (
+            "adidasabc.com", "xiongmaocs.help", "xiongmaocs.mom", "xiongmaocs.pics", "uuokxx.com",
+            "andxxxo.com", "blackcat880.shop", "cheng770.cyou", "fjbjwgyuyftg.qpon", "niaotong2.top",
+            "heilongyk.top", "gpgmk.com", "krgdef.cn", "etlva.cn", "terh5.cn")},
         # look-alikes on purpose: gvvt1.com is not Google's gvt1.com, ytimg2.com is not ytimg.com
         **{d: "Keenadu, built into some cheap phones at the factory (Kaspersky, Sophos)" for d in (
             "keepgo123.com", "gsonx.com", "fbsimg.com", "tmgstatic.com", "gbugreport.com",
@@ -420,8 +427,42 @@ BUILTIN_IOCS = {
     },
     # com.shell.a and com.service.util (also RatHat) are left out: too generic. com.auroraex.app (GhostBroker) is
     # third-party-reported, so it's a "check" item in the app checks instead of a known-spyware match.
-    "app:id": {p: "RatHat (CyberXTron)" for p in (
+    "app:id": {**{p: "RatHat (CyberXTron)" for p in (
         "com.pnzy.smqpt.dkjtxg", "com.yoiloc.tbojrf", "com.xyt.wbpazt.fzggu.vjyddp", "com.node.quick.pure")},
+        # daily research Dec 28 2026: same names as the phone app (AppGuard.java, ThreatDb.java)
+        "tech.intel.dialer.updater": "Manic",
+        "org.honor.secure.helper": "Manic",
+        "tech.apple.dialer.scheduler": "Manic",
+        "org.lenovo.storage.processor": "Manic",
+        "dev.huawei.media.helper": "Manic",
+        "io.motorola.secure.executor": "Manic",
+        "net.iceflow.arcticlink": "ArcticRAT",
+        "net.frostlink.iceforge": "ArcticRAT",
+        "com.tool.move.good": "Godfather Tech",
+        "com.acjvxogy.dfmtdk": "Godfather Tech",
+        "com.se.lfi.p01": "Godfather Tech",
+        "com.app16330.core20461": "TrickMo",
+        "com.app15318.core1173": "TrickMo",
+        "uncle.collop416.wifekin78": "TrickMo",
+        "nibong.lida531.butler836": "TrickMo",
+        "com.oblivion.client": "Oblivion RAT",
+        "com.android.tigertv": "MoYu / BADBOX 2.0",
+        "com.android.tigersport": "MoYu / BADBOX 2.0",
+        "com.android.mioplus": "MoYu / BADBOX 2.0",
+        "com.android.miosport": "MoYu / BADBOX 2.0",
+        "com.android.vo_vivo": "MoYu / BADBOX 2.0",
+        "com.android.vo_fixture": "MoYu / BADBOX 2.0",
+        "com.android.system.lite": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
+        "com.android.sys.prot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
+        "com.android.sys.gmsprot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
+        "com.android.sys.bcprot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
+        "x.cpe": "XCPE, built into some TV boxes (Google)",
+        "com.abc.nexus": "XCPE, built into some TV boxes (Google)",
+        "com.android.system.ntp": "XCPE, built into some TV boxes (Google)",
+        "com.earth.earth_vpn": "DCHSpy (Lookout)",
+        "com.comodoapp.comodovpn": "DCHSpy (Lookout)",
+        "com.hv.hide_vpn": "DCHSpy (Lookout)",
+    },
 }
 # Files in /data/local/tmp (the phone's hidden temp folder). Checked by name there only, never as free text in the
 # deep scan: some of these names are short or common. name -> (malware, confidence: "bad" or "warn")
@@ -475,6 +516,27 @@ def _check_index(p):
         raise ValueError("not MVT's index")
 
 
+def _check_sites(p):
+    if "websites:" not in Path(p).read_text("utf-8", errors="replace"):
+        raise ValueError("not Echap's list")
+
+
+def seller_sites(text):
+    """The addresses under "websites:" in Echap's ioc.yaml (plain "- name" lines; "c2:" and the other parts are left out)."""
+    out, on = set(), False
+    for line in text.splitlines():
+        head = re.match(r"\s*(?:-\s+)?([a-z0-9_]+):\s*$", line)
+        if head:
+            on = head.group(1) == "websites"
+        elif on:
+            m = re.match(r"\s*-\s+['\"]?([A-Za-z0-9.-]+)['\"]?\s*(?:#.*)?$", line)
+            if m:
+                out.add(m.group(1).lower())
+            elif line.strip() and not line.lstrip().startswith("#"):
+                on = False
+    return out
+
+
 def update_indicators(offline=False):
     """Download the latest STIX2 files listed by MVT plus the stalkerware list."""
     IOC_DIR.mkdir(parents=True, exist_ok=True)
@@ -509,11 +571,23 @@ def update_indicators(offline=False):
         except Exception:
             if name not in gone:
                 missing.append(name)
+    known_sites, site_file = None, IOC_DIR / "echap-ioc.yaml"
+    if not offline:
+        try:
+            http_get(ECHAP_SITES, site_file, _check_sites)
+        except Exception:
+            pass   # the saved copy is used
+    try:
+        _check_sites(site_file)
+        known_sites = seller_sites(site_file.read_text("utf-8", errors="replace"))
+    except Exception:
+        pass
     iocs = IocSet({k: {} for k in IOC_KINDS})
     iocs[WATCH] = {}
     files = sorted(IOC_DIR.glob("*.stix2"))
     parsed = 0
     all_watch_names = set()
+    sites, other = set(), set()
     for f in files:
         try:
             data = json.loads(f.read_text("utf-8"))
@@ -561,6 +635,8 @@ def update_indicators(offline=False):
                 iocs[WATCH].setdefault(kind, {}).setdefault(key, label.get(o["id"], fallback))
             else:
                 iocs[kind].setdefault(key, label.get(o["id"], fallback))
+                if kind == "domain-name:value":
+                    (sites if f.stem.startswith("Stalkerware") else other).add(key)
     # a value that some list calls spyware stays spyware; it isn't also reported as a monitoring app
     for kind, bucket in iocs[WATCH].items():
         for key in [k for k in bucket if k in iocs.get(kind, {})]:
@@ -570,6 +646,9 @@ def update_indicators(offline=False):
                 del bucket[key]
     add_builtin_iocs(iocs)
     iocs.nfiles, iocs.missing = parsed, missing
+    # without Echap's own split, only addresses that look like an ordinary website (name.com, www.name.com) count as one
+    sites = {d for d in sites if (d in known_sites if known_sites else d.count(".") == 1 or d.startswith("www."))}
+    iocs.sites = frozenset(sites - other - set(BUILTIN_IOCS["domain-name:value"]))
     total = sum(len(v) for k, v in iocs.items() if k != WATCH) + sum(len(v) for v in iocs[WATCH].values())
     return iocs, parsed, total
 
@@ -785,6 +864,7 @@ class Scanner:
     def collect(self):
         a = self.adb
         say("Reading phone information...")
+        self.phone = phone_id(a)   # now, while it answers: the buttons on the result screen find the phone by this
         self.props = dict(re.findall(r"^\[([^\]]+)\]: \[([^\]]*)\]", a.sh("getprop"), re.M))
         say("Listing apps...")
         self.third = {}
@@ -1986,27 +2066,37 @@ def deep_scan(scanner, outdir):
     say(c("\nDeep scan: asking Android for its full system report. This takes 2-10 minutes; leave the phone plugged in.", "1"))
     br = outdir / "bugreport.zip"
     adb.run("bugreport", str(br), timeout=1200)
-    blobs = []
+    blobs, lost = [], 0
     try:
         if br.exists() and zipfile.is_zipfile(br):
             with zipfile.ZipFile(br) as z:
                 for info in z.infolist():
-                    if info.file_size and info.file_size < 400 * 1024 * 1024:
-                        try:
-                            blobs.append((info.filename, z.read(info)))
-                        except Exception:
-                            pass
-    except (zipfile.BadZipFile, OSError):   # damaged on the way over: use the logs below instead
+                    if not info.file_size:
+                        continue
+                    try:
+                        if info.file_size >= 400 * 1024 * 1024:
+                            raise ValueError("too big")
+                        blobs.append((info.filename, z.read(info)))
+                    except Exception:   # damaged, too big or locked: the logs below cover for it
+                        lost += 1
+    except Exception:   # a damaged zip can fail in many ways: use the logs below instead
         blobs = []
-    if blobs:
+    if blobs and not any("bugreport" in n.lower() and n.lower().endswith(".txt") for n, _ in blobs):
+        lost += 1   # the main part isn't there at all
+    if blobs and not lost:
         source = f"Android system report ({br.stat().st_size >> 20} MB, {len(blobs)} files)"
     else:
-        say("  The full report didn't come through; collecting the main system logs instead...")
+        say("  Part of the report couldn't be read; collecting the main system logs too..." if blobs else
+            "  The full report didn't come through; collecting the main system logs instead...")
+        logs = []
         for cmd in ("logcat -d -b all", "dumpsys", "dumpsys package", "dumpsys activity", "dumpsys netstats detail",
                     "dumpsys dbinfo", "ps -A -o PID,PPID,USER,NAME,ARGS", "getprop", "ls -laR /data/local/tmp",
                     "cat /proc/net/tcp /proc/net/tcp6 /proc/net/udp"):
-            blobs.append((cmd, adb.sh(cmd, timeout=300).encode("utf-8", "replace")))
-        source = "system logs and service dumps"
+            logs.append((cmd, adb.sh(cmd, timeout=300).encode("utf-8", "replace")))
+        source = ("readable part of the Android system report, plus the system logs and service dumps" if blobs else
+                  "system logs and service dumps")
+        lost = lost and not any(d.strip() for _, d in logs)   # nothing covered for the unreadable part
+        blobs += logs
     tokens, names = set(), set()
     for _, data in blobs:
         data = strip_name_lists(data)
@@ -2015,9 +2105,9 @@ def deep_scan(scanner, outdir):
         for pth in DEEP_PATH.findall(data):
             names.add(pth.rsplit(b"/", 1)[-1].decode("ascii", "ignore"))
     io = scanner.iocs
-    hits = []
+    hits, sites = [], set()
     for t in tokens:
-        if t in io["app:id"]:
+        if t in io["app:id"] and len(t) > 7:   # a very short name (x.cpe) can be anything in free text
             hits.append(("app", t, io["app:id"][t]))
         if len(t) == 64 and t in io["file:hashes.sha256"]:
             hits.append(("file fingerprint", t, io["file:hashes.sha256"][t]))
@@ -2031,6 +2121,8 @@ def deep_scan(scanner, outdir):
                 d = ".".join(parts[i:])
                 if d in io["domain-name:value"]:
                     hits.append(("server", t, io["domain-name:value"][d]))
+                    if d in getattr(io, "sites", ()):
+                        sites.add(hits[-1])
                     break
     for n in names:
         if n and n in io["file:name"]:
@@ -2046,7 +2138,14 @@ def deep_scan(scanner, outdir):
             hits.append(("running program", pn, io["process:name"][k]))
     hits = sorted(set(hits))
     pegasus = [h for h in hits if "pegasus" in str(h[2]).lower() or "nso" in str(h[2]).lower()]
-    if hits:
+    if hits and set(hits) <= sites:
+        # the public lists mix a spy app maker's ordinary website with its servers, and looking one up is not an infection
+        scanner.add("Deep scan of Android's own records", "warn",
+                    f"Searched the {source}. The phone's records mention the website of a company that sells spy apps. "
+                    "This can just mean someone looked it up in the browser. If nobody did, someone may have downloaded a spy app "
+                    "from it: check the list of apps carefully. " + STALKER_WARNING,
+                    [f"{kind}: {val}  ->  {fam}" for kind, val, fam in hits[:200]])
+    elif hits:
         scanner.add("Deep scan of Android's own records", "bad",
                     ("PEGASUS / NSO TRACES FOUND. " if pegasus else "") +
                     f"Searched the {source} and found traces of known spyware. Keep the bugreport.zip in the report "
@@ -2057,6 +2156,11 @@ def deep_scan(scanner, outdir):
         scanner.add("Deep scan of Android's own records", "warn",
                     "The phone didn't hand over its system report, so the deep scan couldn't be done. Keep the phone "
                     "unlocked and plugged in, and scan again.")
+    elif lost:
+        f = scanner.add("Deep scan of Android's own records", "warn",
+                        "Part of the phone's system report couldn't be read, so the deep scan isn't complete. What could be read "
+                        "showed no match. Keep the phone unlocked and plugged in, and scan again.")
+        f.unread = True
     elif not have_lists(io):
         scanner.add("Deep scan of Android's own records", "skip", "No spyware trace lists could be loaded (no internet?).")
     elif not full_lists(io):
@@ -2186,6 +2290,12 @@ def _apply_pending(adb, pending, outdir, undo, over_wifi, assume_safe, auto_remo
         # on disk before the change: closing the app or a power cut right after it can't lose the way back
         try:
             _write_undo(outdir, undo + list(fx.undo), adb, quiet=True)
+            if fx.app and any("pm uninstall" in x for x in fx.commands) and not all(
+                    Path(p).is_file() and Path(p).stat().st_size for u in fx.undo if isinstance(u, tuple) for p in u[1:]):
+                say(c(f"  the saved copy of {fx.app} disappeared (antivirus?), so it's switched off instead of uninstalled.", "33"))
+                fx.commands, fx.undo = [f"pm disable-user --user 0 {fx.app}"], [f"pm enable {fx.app}"]
+                fx.label = f"Switch off (disable) {fx.app}"
+                _write_undo(outdir, undo + list(fx.undo), adb, quiet=True)
         except OSError as e:
             say(c(f"  FAILED, nothing was changed by this step: {fx.label} (couldn't save the undo file: {flat(e)[:120]})", "31"))
             continue
@@ -2564,7 +2674,7 @@ def load_json(path, default):
 
 def phone_id(adb):
     import hashlib
-    return hashlib.sha256(("peg" + adb.sh("getprop ro.serialno")).encode()).hexdigest()[:16]
+    return hashlib.sha256(("peg" + (adb.sh("getprop ro.serialno").strip() or str(adb.serial))).encode()).hexdigest()[:16]
 
 
 def build_cards(scanner, own_sha=None):
@@ -2647,7 +2757,7 @@ def write_review(scanner, outdir, args):
     except OSError:
         pass
     cards, covered = build_cards(scanner, own)
-    pid = phone_id(scanner.adb)
+    pid = getattr(scanner, "phone", None) or phone_id(scanner.adb)
     mine = set(load_json(TRUSTED, {}).get(pid, []))
     kept = [x for x in cards if x["trust"] and x["trust"] in mine]
     cards = [x for x in cards if x not in kept]
@@ -2920,9 +3030,17 @@ def run_do(args):
     if verb == "keep":
         if not cd["trust"]:
             return result(False, "This one can't be marked as trusted.")
-        db = load_json(TRUSTED, {})
-        db[review["phone"]] = sorted(set(db.get(review["phone"], [])) | {cd["trust"]})
-        TRUSTED.write_text(json.dumps(db, indent=1), "utf-8")
+        try:
+            try:
+                db = json.loads(TRUSTED.read_text("utf-8"))
+            except (FileNotFoundError, ValueError):   # none yet, or damaged. A locked one stops here: its choices must survive
+                db = {}
+            db = db if isinstance(db, dict) else {}
+            db[review["phone"]] = sorted(set(db.get(review["phone"], [])) | {cd["trust"]})
+            write_retry(TRUSTED, json.dumps(db, indent=1))
+        except OSError as e:
+            return result(False, f"Your choice couldn't be saved: another program is holding the file ({flat(e)[:100]}). "
+                                 "Wait a moment and try again.")
         soft_log(outdir, [f"{cd['title']} ({cd['id']}): you said it's yours. Kept."])
         return result(True, "Kept. Pegasaurus won't ask again unless it changes.")
     adb_path = find_adb(args.adb)

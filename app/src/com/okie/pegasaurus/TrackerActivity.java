@@ -159,11 +159,14 @@ public class TrackerActivity extends StepActivity {
         if (!keepSeen) seen.clear();
         keepSeen = false;
         scanning = true;
+        failed = false;
         started = System.currentTimeMillis();
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // a screen timeout would end it early
         try {
             scanner.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb);
         } catch (SecurityException e) {
             scanning = false;
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             status.setText("Bluetooth permission is needed.");
             return;
         }
@@ -221,7 +224,17 @@ public class TrackerActivity extends StepActivity {
         if (gap < 1000) ui.postDelayed(beepRun, gap);
     }
 
+    private boolean failed;
+
+    private boolean locationOn() {
+        android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+        if (lm == null) return true;
+        if (android.os.Build.VERSION.SDK_INT >= 28) return lm.isLocationEnabled();
+        return lm.isProviderEnabled("gps") || lm.isProviderEnabled("network");
+    }
+
     private void stop() {
+        boolean full = System.currentTimeMillis() - started >= 120_000L;
         scanning = false;
         target = null;
         ui.removeCallbacks(beepRun);
@@ -232,7 +245,10 @@ public class TrackerActivity extends StepActivity {
         render();
         int sep = 0;
         for (Seen s : seen.values()) if (s.separated) sep++;
-        status.setText(seen.isEmpty() ? "Done. No trackers heard nearby. ✓"
+        status.setText(failed ? "The Bluetooth scan couldn't run, so this says nothing about trackers. Turn Bluetooth off and on, then press Start again."
+                : seen.isEmpty() && !locationOn() ? "Not checked: Location is off, so Android hides nearby trackers from apps. Turn Location on, then press Start again."
+                : seen.isEmpty() && !full ? "Stopped early, so this isn't an all clear. Press Start and leave it on for the full 2 minutes."
+                : seen.isEmpty() ? "Done. No trackers heard nearby. ✓"
                 : "Done. " + seen.size() + " tracker(s) heard" + (sep > 0 ? ", " + sep + " away from its owner. Check those first." : "."));
     }
 
@@ -243,6 +259,10 @@ public class TrackerActivity extends StepActivity {
     }
 
     private final ScanCallback cb = new ScanCallback() {
+        @Override public void onScanFailed(int code) {
+            if (code == SCAN_FAILED_ALREADY_STARTED) return;
+            ui.post(() -> { if (scanning) { failed = true; stop(); } });
+        }
         @Override public void onScanResult(int type, ScanResult r) { handle(r); }
         @Override public void onBatchScanResults(List<ScanResult> rs) { for (ScanResult r : rs) handle(r); }
     };
@@ -327,7 +347,7 @@ public class TrackerActivity extends StepActivity {
                     started = System.currentTimeMillis();
                     getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // screen timeout would end the hunt
                     if (!scanning) { String t = target; keepSeen = true; start(); target = t; }
-                } else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else if (!scanning) getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 render();
             });
             list.addView(c);

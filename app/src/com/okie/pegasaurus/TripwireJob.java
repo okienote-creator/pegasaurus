@@ -252,7 +252,7 @@ public class TripwireJob extends JobService {
         boolean wasUrgent = td.getBoolean("urgent", false);
         td.edit().putString("text", old + alert).putLong("at", old.isEmpty() ? System.currentTimeMillis() : td.getLong("at", System.currentTimeMillis()))
                 .putBoolean("urgent", urgent || wasUrgent).apply();
-        ScanJob.notify(c, ScanJob.uniqueId(7), urgent ? "⚠ Pegasaurus: please open the app now" : "Pegasaurus: a security setting changed",
+        ScanJob.tell(c, ScanJob.uniqueId(7), urgent ? "⚠ Pegasaurus: please open the app now" : "Pegasaurus: a security setting changed",
                 "A security setting just changed. If this wasn't you, open Pegasaurus to see what.", urgent);
     }
 }

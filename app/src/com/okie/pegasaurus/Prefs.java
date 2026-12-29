@@ -84,14 +84,33 @@ final class Prefs {
     // last scan snapshot: packages and their granted sensitive permissions
     static long lastScanAt(Context c) { return p(c).getLong("last_scan", 0); }
 
+    /** When a background check last told the person to open the app: a result older than this must not be shown as current. */
+    static long alertAt(Context c) { return p(c).getLong("alert_at", 0); }
+    static void setAlertAt(Context c, long t) { p(c).edit().putLong("alert_at", t).apply(); }
+
+    /** Apps and access the person has really had on screen. "New since your last scan" compares with this, so a background
+     *  scan can't use up the news before anyone sees it. Falls back to the last scan until something has been shown. */
+    static Set<String> seenPackages(Context c) {
+        Set<String> s = p(c).getStringSet("seen_pkgs", null);
+        return s == null ? lastPackages(c) : new HashSet<>(s);
+    }
+    static Map<String, Set<String>> seenGrants(Context c) {
+        return grants(p(c).getString("seen_grants", p(c).getString("last_grants", "{}")));
+    }
+    static void setSeen(Context c, Model.ScanResult r) {
+        if (p(c).getLong("seen_at", 0) >= r.at) return;
+        p(c).edit().putLong("seen_at", r.at).putStringSet("seen_pkgs", new HashSet<>(r.packages))
+                .putString("seen_grants", grantsJson(r)).apply();
+    }
+
     static Set<String> lastPackages(Context c) {
         return new HashSet<>(p(c).getStringSet("last_pkgs", new HashSet<>()));
     }
 
-    static Map<String, Set<String>> lastGrants(Context c) {
+    private static Map<String, Set<String>> grants(String json) {
         Map<String, Set<String>> m = new HashMap<>();
         try {
-            JSONObject o = new JSONObject(p(c).getString("last_grants", "{}"));
+            JSONObject o = new JSONObject(json);
             Iterator<String> it = o.keys();
             while (it.hasNext()) {
                 String k = it.next();
@@ -104,11 +123,15 @@ final class Prefs {
         return m;
     }
 
-    static void saveScan(Context c, Model.ScanResult r) {
+    private static String grantsJson(Model.ScanResult r) {
         JSONObject g = new JSONObject();
         try {
             for (Map.Entry<String, Set<String>> e : r.grants.entrySet()) g.put(e.getKey(), new JSONArray(e.getValue()));
         } catch (Exception ignored) { }
+        return g.toString();
+    }
+
+    static void saveScan(Context c, Model.ScanResult r) {
         JSONArray h = history(c);
         JSONArray nh = new JSONArray();
         try {
@@ -116,8 +139,11 @@ final class Prefs {
                     .put("high", r.highCount).put("medium", r.mediumCount).put("apps", r.appCount));
             for (int i = 0; i < h.length() && nh.length() < 30; i++) nh.put(h.get(i));
         } catch (Exception ignored) { }
+        if (!p(c).contains("seen_pkgs") && lastScanAt(c) > 0)   // first scan after an app update: keep the news here too
+            p(c).edit().putStringSet("seen_pkgs", lastPackages(c))
+                    .putString("seen_grants", p(c).getString("last_grants", "{}")).apply();
         p(c).edit().putLong("last_scan", r.at).putStringSet("last_pkgs", new HashSet<>(r.packages))
-                .putString("last_grants", g.toString()).putString("history", nh.toString()).apply();
+                .putString("last_grants", grantsJson(r)).putString("history", nh.toString()).apply();
     }
 
     /** Newest first. */

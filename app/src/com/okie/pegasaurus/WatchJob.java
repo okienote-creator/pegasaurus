@@ -92,13 +92,13 @@ public class WatchJob extends JobService {
         for (String x : fresh) if (govItems.contains(x)) gov = true;
         if (known || gov) {
             // spyware with notification access reads alert text: say nothing it could use, name nothing
-            ScanJob.notify(c, ScanJob.uniqueId(5), "Pegasaurus: please open the app",
+            ScanJob.tell(c, ScanJob.uniqueId(5), "Pegasaurus: please open the app",
                     "A new file needs your attention. Don't open it" + (gov ? " or delete it (it may be evidence)" : "")
                             + ". Read the safety note in the app first.", true);
             return;
         }
         // no file names in the notification: spyware with notification access could read them
-        ScanJob.notify(c, ScanJob.uniqueId(5), "Dangerous file just arrived on your phone",
+        ScanJob.tell(c, ScanJob.uniqueId(5), "Dangerous file just arrived on your phone",
                 (fresh.size() > 1 ? fresh.size() + " new files need" : "A new file needs")
                         + " your attention. Don't open it. Open Pegasaurus to see it.", true);
     }

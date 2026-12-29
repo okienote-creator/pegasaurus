@@ -84,7 +84,7 @@ public class ScanJob extends JobService {
 
         Model.ScanResult r = new Scanner(c, null).run();
         if (SimGuard.takeAlert(c))   // its own alert: it must not get lost behind the others
-            notify(c, uniqueId(8), "⚠ Pegasaurus: your SIM changed",
+            tell(c, uniqueId(8), "⚠ Pegasaurus: your SIM changed",
                     "A SIM or eSIM was added, replaced or moved. If you didn't do this, call your carrier from another "
                             + "phone now.", true);
 
@@ -110,7 +110,7 @@ public class ScanJob extends JobService {
             for (Model.Finding f : r.findings)
                 if (f.sev == Model.Sev.HIGH && f.title != null && fresh.contains((f.pkg != null ? f.pkg + "|" : "") + f.title.replaceAll("\\d+", "#"))) aiHighNew = true;
             if (!fresh.isEmpty())   // neutral: spyware with notification access must not learn it was spotted
-                notify(c, 10, "Pegasaurus: a new AI risk needs a look",
+                tell(c, 10, "Pegasaurus: a new AI risk needs a look",
                         (fresh.size() > 1 ? fresh.size() + " new AI risks were" : "A new AI risk was") + " found. Open the app to see it.", aiHighNew);
         }
 
@@ -125,21 +125,27 @@ public class ScanJob extends JobService {
         // spyware with notification access reads alert text whatever the lock-screen setting. A known threat left in
         // place must not silence the other alerts (a second spy app installed later still has to be reported).
         if (r.verdict == Model.Verdict.THREAT && !newThreats.isEmpty()) {
-            notify(c, 1, "Pegasaurus: please open the app",
+            tell(c, 1, "Pegasaurus: please open the app",
                     "Something needs your attention. Read the safety note in the app before changing anything.", true);
         } else if (r.highCount > lastHigh) {
-            notify(c, 2, "Pegasaurus: new high-risk warning",
+            tell(c, 2, "Pegasaurus: new high-risk warning",
                     r.highCount + " high-risk item(s) now. Open the app to see what changed.", true);
         } else if (hadScan && !added.isEmpty()) {
-            notify(c, 3, added.size() + " new app(s) on your phone",
+            tell(c, 3, added.size() + " new app(s) on your phone",
                     "Make sure you installed " + (added.size() == 1 ? "it" : "them") + " yourself. Tap to review.", false);
         } else if (r.highCount == 0 && r.mediumCount == 0 && r.threatListLoaded && Prefs.lastFileHigh(c) == 0 && !Prefs.disguised(c)
                 && now - Prefs.lastAllClear(c) > 7L * 86_400_000L) {
             // Peace of mind: one calm "all clear" a week when nothing is wrong.
             Prefs.setLastAllClear(c, now);
-            notify(c, 6, "✓ Pegasaurus: no known spyware found this week",
+            tell(c, 6, "✓ Pegasaurus: no known spyware found this week",
                     "Checked " + r.appCount + " apps and your security settings. No known spyware or high-risk items found.", false);
         }
+    }
+
+    /** An alert that asks the person to open the app: whatever result is still in memory is now out of date. */
+    static void tell(Context c, int id, String title, String text, boolean urgent) {
+        Prefs.setAlertAt(c, System.currentTimeMillis());
+        notify(c, id, title, text, urgent);
     }
 
     /**

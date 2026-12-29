@@ -84,9 +84,12 @@ public class MainActivity extends Activity {
 
     private boolean genuineChecked, front;
 
-    /** SIM news is only marked as seen when a finished scan is really on the screen in front of the person. */
+    /** SIM and new-app news is only marked as seen when a finished scan is really on the screen in front of the person. */
     private void simShown() {
-        if (front && !scanning && !removing && removeQueue.isEmpty() && last != null) SimGuard.shown(this, last);
+        if (front && !scanning && !removing && removeQueue.isEmpty() && last != null) {
+            SimGuard.shown(this, last);
+            Prefs.setSeen(this, last);
+        }
     }
 
     @Override
@@ -112,16 +115,58 @@ public class MainActivity extends Activity {
         if (protectOnResume) { protectOnResume = false; protectAll(); }
         else if (rescanOnResume) { rescanOnResume = false; scan(); }
         else if (filesOnResume) { filesOnResume = false; if (FileScanner.hasAccess(this) && last != null) scanFiles(); }
-        // a background scan ran since this result: an alert must never open an old "nothing found" screen
-        else if (!scanning && !removing && last != null && Prefs.lastScanAt(this) > last.at) scan();
+        // an alert must never open an old "nothing found" screen, and hours-old results give way to a newer background scan
+        else if (!scanning && !removing && last != null && (Prefs.alertAt(this) > last.at
+                || Prefs.lastScanAt(this) - last.at > 6L * 3_600_000L)) scan(true);
         else simShown();
     }
 
     // ------------------------------------------------------------- scanning
 
-    private void scan() {
+    private void scan() { scan(false); }
+
+    private static final long FILES_FRESH = 30L * 60_000;
+
+    /**
+     * File results belong to the same screen, so a new scan of apps and settings must not make a "spyware file found"
+     * card vanish. A recent file check is carried over; an older one (or one from before an alert) is done again.
+     */
+    private void addFiles(ScanResult r, FileScanner.Progress p) {
+        FileScanner.Result fr = lastFiles;
+        boolean access = FileScanner.hasAccess(this);
+        long now = System.currentTimeMillis();
+        boolean fresh = fr != null && now - fr.at < FILES_FRESH && highFiles(fr) == 0   // danger: always look again
+                && Prefs.alertAt(this) <= fr.at;
+        if (access && !fresh && (fr != null || Prefs.lastFileHigh(this) > 0)) {
+            try {
+                fr = new FileScanner(this, p).run();
+                lastFiles = fr;
+                Prefs.setLastFileHigh(this, highFiles(fr));
+            } catch (Throwable e) {
+                r.limits.add("Your files couldn't be checked again just now, so any file results shown are from before.");
+            }
+        }
+        if (fr == null) {
+            if (Prefs.lastFileHigh(this) > 0) r.limits.add("An earlier check found dangerous files, but Pegasaurus can't look at "
+                    + "your files right now. Turn on file scanning in Settings to see them.");
+            return;
+        }
+        if (!access) r.limits.add("Pegasaurus can't look at your files right now, so the file results are from "
+                + Report.when(fr.at) + ". A file you deleted since then may still be listed.");
+        for (Finding f : fr.findings) { f.fromFiles = true; r.findings.add(f); }
+        r.checked.add("Every file and photo in storage (" + fr.files + " files, " + fr.photos + " photos)");
+        Scanner.score(r);
+    }
+
+    private static int highFiles(FileScanner.Result fr) {
+        int n = 0;
+        for (Finding f : fr.findings) if (f.sev == Sev.HIGH) n++;
+        return n;
+    }
+
+    private void scan(boolean keepReport) {
         if (scanning) return;
-        protectReport = null;
+        if (!keepReport) protectReport = null;
         scanning = true;
         content.removeAllViews();
         addQuickExit();   // always reachable, even mid-scan
@@ -138,6 +183,7 @@ public class MainActivity extends Activity {
             try {
                 r = new Scanner(this, msg -> post(() -> t.setText(msg))).run();
                 Prefs.saveScan(this, r);
+                addFiles(r, msg -> post(() -> t.setText(msg)));
             } catch (Throwable e) {
                 post(() -> {
                     scanning = false;
@@ -518,12 +564,14 @@ public class MainActivity extends Activity {
             post(() -> {
                 scanning = false;
                 lastFiles = fr;
+                Prefs.setLastFileHigh(this, highFiles(fr));
                 ScanResult r = last;
                 r.findings.removeIf(f -> f.fromFiles);
                 for (Finding f : fr.findings) { f.fromFiles = true; r.findings.add(f); }
                 r.checked.add("Every file and photo in storage (" + fr.files + " files, " + fr.photos + " photos)");
                 Scanner.score(r);
                 render(r);
+                simShown();
             });
         }).start();
     }
@@ -534,6 +582,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Delete", (d, w) -> {
                     boolean ok = new java.io.File(path).delete();
                     toast(ok ? "Deleted." : "Couldn't delete it. Try from the My Files app.");
+                    if (ok && lastFiles != null) {   // so the next scan doesn't bring its card back
+                        lastFiles.findings.remove(f);
+                        Prefs.setLastFileHigh(this, highFiles(lastFiles));
+                    }
                     if (ok && last != null) { last.findings.remove(f); Scanner.score(last); render(last); }
                 }).setNegativeButton("Cancel", null).show();
     }
@@ -992,8 +1044,7 @@ public class MainActivity extends Activity {
                     fr = new FileScanner(this, m -> post(() -> detail.setText(m))).run();
                     for (Finding f : fr.findings) { f.fromFiles = true; r.findings.add(f); }
                     r.checked.add("Every file and photo in storage (" + fr.files + " files, " + fr.photos + " photos)");
-                    int bad = 0;
-                    for (Finding f : fr.findings) if (f.sev == Sev.HIGH) bad++;
+                    int bad = highFiles(fr);
                     Prefs.setLastFileHigh(this, bad);
                     rep.append("✓ ").append(fr.files).append(" files and ").append(fr.photos).append(" photos scanned")
                             .append(bad > 0 ? " — " + bad + " DANGER item(s), see below\n" : ", nothing dangerous\n");

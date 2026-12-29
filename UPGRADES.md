@@ -267,3 +267,25 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
 - 142. **Tapping an alert never opens an old result.** If a background scan ran since the result on the screen, the app scans again
   first. Before, an alert about new spyware or a SIM swap could open an old "No known spyware found" screen.
 - 143. **PC: a damaged system report can't crash the deep scan**; the main system logs are read instead.
+
+## Daily research, 2026-12-28
+- 144. **78 more malware app names**, each from the researchers' own report or two separate sources: Manic, ArcticRAT, Godfather Tech,
+  TrickMo, Oblivion RAT, the MoYu/BADBOX TV apps, DCHSpy (state spyware posing as VPN apps), Midnight Mimosa and XCPE (built into some
+  cheap phones and TV boxes), and 45 apps where Doctor Web found the MagicAd ad malware. The ad apps, and the new "File Manager" spy
+  app with a very plain package name (com.core.services), are shown as "check this app", not as known spyware. Built-in malware no
+  longer gets an Uninstall button that can't work. Plus 15 RatHat servers published by Zimperium.
+- Checked, nothing to add: MVT and Echap lists and CISA's exploited list unchanged for Android; no new mercenary spyware indicators,
+  AI-app attack, tracker or SIM trick since the last run. Names that only one collection listed were left out.
+- 145. **File results stay on the screen.** A new scan of apps and settings made a "spyware file found" card disappear. Recent file
+  results are kept, older ones are checked again. An alert about a dangerous file now really opens a screen that shows it.
+- 146. **New apps stay marked NEW until you've seen them.** The background scan used up that news before anyone opened the app.
+- 147. **PC: visiting a spy app maker's website isn't an infection.** One look at mspy.com could end in "Known spyware was FOUND".
+  It's now a thing to check.
+  Echap's own list says which addresses are websites and which are the servers spy apps report to: servers still count as found.
+- 148. **PC: a partly unreadable system report can't end in "No match"**: the system logs are read too, and no kind of damaged zip can
+  stop the scan.
+- 149. **PC: the result buttons still work after the cable drops** (the phone's identity is read at the start, not at the end). "It's
+  mine, keep it" survives a locked file. `--uninstall` checks that the saved copy still exists right before it uninstalls.
+- 150. **Tracker search never says "no trackers" unless it really listened.** The screen turning off, Location being off or a failed
+  Bluetooth scan could end in "No trackers heard nearby ✓". The screen now stays on, and an unfinished search says so.
+- 151. **SIM and setting alerts open a fresh scan too**, like the other alerts (142).
