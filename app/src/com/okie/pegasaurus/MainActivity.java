@@ -135,13 +135,14 @@ public class MainActivity extends Activity {
         FileScanner.Result fr = lastFiles;
         boolean access = FileScanner.hasAccess(this);
         long now = System.currentTimeMillis();
-        boolean fresh = fr != null && now - fr.at < FILES_FRESH && highFiles(fr) == 0   // danger: always look again
+        boolean fresh = fr != null && now - fr.at < FILES_FRESH && highFiles(fr) == 0 && Prefs.lastFileHigh(this) == 0   // danger: always look again
                 && Prefs.alertAt(this) <= fr.at;
         if (access && !fresh && (fr != null || Prefs.lastFileHigh(this) > 0)) {
             try {
                 fr = new FileScanner(this, p).run();
                 lastFiles = fr;
                 Prefs.setLastFileHigh(this, highFiles(fr));
+                WatchJob.seen(this, fr);
             } catch (Throwable e) {
                 r.limits.add("Your files couldn't be checked again just now, so any file results shown are from before.");
             }
@@ -565,6 +566,7 @@ public class MainActivity extends Activity {
                 scanning = false;
                 lastFiles = fr;
                 Prefs.setLastFileHigh(this, highFiles(fr));
+                WatchJob.seen(this, fr);
                 ScanResult r = last;
                 r.findings.removeIf(f -> f.fromFiles);
                 for (Finding f : fr.findings) { f.fromFiles = true; r.findings.add(f); }
@@ -1046,6 +1048,7 @@ public class MainActivity extends Activity {
                     r.checked.add("Every file and photo in storage (" + fr.files + " files, " + fr.photos + " photos)");
                     int bad = highFiles(fr);
                     Prefs.setLastFileHigh(this, bad);
+                    WatchJob.seen(this, fr);
                     rep.append("✓ ").append(fr.files).append(" files and ").append(fr.photos).append(" photos scanned")
                             .append(bad > 0 ? " — " + bad + " DANGER item(s), see below\n" : ", nothing dangerous\n");
                 } else {

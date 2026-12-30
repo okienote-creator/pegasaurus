@@ -123,6 +123,23 @@ final class Fixer {
         return sb.toString();
     }
 
+    /** The list as it is now, plus the parts of one app that the old list had. */
+    static String withApp(String now, String old, String pkg) {
+        java.util.LinkedHashSet<String> l = new java.util.LinkedHashSet<>();
+        for (String x : (now == null ? "" : now).split(":")) if (!x.isEmpty()) l.add(x);
+        for (String x : (old == null ? "" : old).split(":")) if (!pkg.isEmpty() && x.startsWith(pkg + "/")) l.add(x);
+        return String.join(":", l);
+    }
+
+    /** Undo entries saved by older versions name the app only in their label. */
+    private static String pkgFromLabel(String label) {
+        String a = "access from ", b = "Stop ";
+        String s = label.contains(a) ? label.substring(label.indexOf(a) + a.length())
+                : label.startsWith(b) ? label.substring(b.length()) : "";
+        int sp = s.indexOf(' ');
+        return sp < 0 ? s : s.substring(0, sp);
+    }
+
     /** Applies a fix. Returns null on success, or an error message. */
     static String apply(Context c, String id) {
         if (!canFix(c)) return "Fix it for me isn't set up yet.";
@@ -134,7 +151,11 @@ final class Fixer {
             for (Change ch : cs) {
                 String old = get(cr, ch.ns, ch.key);
                 put(cr, ch.ns, ch.key, ch.value);
-                undo.put(new JSONObject().put("ns", ch.ns).put("key", ch.key).put("old", old == null ? JSONObject.NULL : old));
+                JSONObject o = new JSONObject().put("ns", ch.ns).put("key", ch.key).put("old", old == null ? JSONObject.NULL : old);
+                String pkg = id.startsWith(ACC_REMOVE) ? id.substring(ACC_REMOVE.length())
+                        : id.startsWith(NL_REMOVE) ? id.substring(NL_REMOVE.length()) : null;
+                if (pkg != null) o.put("pkg", pkg);   // Undo gives access back to this app only
+                undo.put(o);
             }
             Prefs.addUndo(c, label(id), undo);
             refreshTripwire(c, cs);
@@ -157,7 +178,13 @@ final class Fixer {
             ContentResolver cr = c.getContentResolver();
             for (int i = ch.length() - 1; i >= 0; i--) {
                 JSONObject o = ch.getJSONObject(i);
-                put(cr, o.getString("ns"), o.getString("key"), o.isNull("old") ? null : o.getString("old"));
+                String key = o.getString("key"), old = o.isNull("old") ? null : o.getString("old");
+                if (key.equals("enabled_accessibility_services") || key.equals("enabled_notification_listeners")) {
+                    // a shared list: writing the old one back would also return access to apps removed since,
+                    // and switch off helpers turned on since
+                    old = withApp(get(cr, o.getString("ns"), key), old, o.optString("pkg", pkgFromLabel(entry.optString("label"))));
+                }
+                put(cr, o.getString("ns"), key, old);
             }
             return null;
         } catch (Exception e) {

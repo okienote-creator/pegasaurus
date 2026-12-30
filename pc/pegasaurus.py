@@ -334,6 +334,7 @@ class IocSet(dict):
     nfiles = 0
     missing = ()   # lists that couldn't be downloaded and have no saved copy
     sites = frozenset()   # ordinary websites of companies that sell stalkerware
+    mixed = frozenset()   # the ones the spy app itself also reports to
 
 
 def full_lists(iocs):
@@ -412,6 +413,12 @@ BUILTIN_IOCS = {
                                          "1f46k.sbs", "3gi8r.sbs", "v2.p9a.xyz", "v3.p9a.xyz", "v5.p9a.xyz")},
         "cargo-portal-europe.com": "CorpMDM Cargo Hijack (Cyble)",
         "indianoil.cc": "RatHat (CyberXTron)",
+        # CyberDakait servers only: its fake bank pages are left out, because tapping a scam link isn't an infection
+        "install-update.xyz": "CyberDakait (Group-IB)",
+        "app2-update2.site": "CyberDakait (Group-IB)",
+        "update-app.online": "CyberDakait (Group-IB)",
+        "aptabase.fud2026.xyz": "CyberDakait (Group-IB)",
+        "fud2026.com": "CyberDakait (Group-IB)",
         **{d: "RatHat (Zimperium)" for d in (
             "adidasabc.com", "xiongmaocs.help", "xiongmaocs.mom", "xiongmaocs.pics", "uuokxx.com",
             "andxxxo.com", "blackcat880.shop", "cheng770.cyou", "fjbjwgyuyftg.qpon", "niaotong2.top",
@@ -521,20 +528,31 @@ def _check_sites(p):
         raise ValueError("not Echap's list")
 
 
-def seller_sites(text):
-    """The addresses under "websites:" in Echap's ioc.yaml (plain "- name" lines; "c2:" and the other parts are left out)."""
-    out, on = set(), False
+def seller_sites(text, c2=None):
+    """The addresses under "websites:" in Echap's ioc.yaml (plain "- name" lines). The ones under "c2:" -> "domains:"
+    (where the spy apps report to) go into the set c2, if one is given."""
+    out, into, parent = set(), None, ""
     for line in text.splitlines():
         head = re.match(r"\s*(?:-\s+)?([a-z0-9_]+):\s*$", line)
         if head:
-            on = head.group(1) == "websites"
-        elif on:
-            m = re.match(r"\s*-\s+['\"]?([A-Za-z0-9.-]+)['\"]?\s*(?:#.*)?$", line)
+            h = head.group(1)
+            into = out if h == "websites" else c2 if h == "domains" and parent == "c2" else None
+            if h not in ("domains", "ips", "ip"):
+                parent = h
+        elif into is not None:
+            m = re.match(r"\s*-\s+['\"]?([A-Za-z0-9._-]+)['\"]?\s*(?:#.*)?$", line)
             if m:
-                out.add(m.group(1).lower())
+                into.add(m.group(1).lower())
             elif line.strip() and not line.lstrip().startswith("#"):
-                on = False
+                into = None
     return out
+
+
+# Services that ordinary apps and websites use too: app analytics (Umeng), app protection (360 Jiagu), Google's video-call
+# demo. (Names that start with waws-prod-, Microsoft's hosting front doors, are left out the same way.) A trace of one says nothing about a spy app. The spy apps the list ties them
+# to are still found by their own names, certificates, files and servers.
+SHARED_SERVERS = ("umeng.com", "appjiagu.com", "apprtc.appspot.com")
+PLAIN_SITE = re.compile(r"(?:www\.)?[^.]+\.(?:(?:com|co|net|org)\.)?[a-z]+")   # name.com, www.name.com, name.co.uk
 
 
 def update_indicators(offline=False):
@@ -571,6 +589,7 @@ def update_indicators(offline=False):
         except Exception:
             if name not in gone:
                 missing.append(name)
+    servers = set()
     known_sites, site_file = None, IOC_DIR / "echap-ioc.yaml"
     if not offline:
         try:
@@ -579,7 +598,7 @@ def update_indicators(offline=False):
             pass   # the saved copy is used
     try:
         _check_sites(site_file)
-        known_sites = seller_sites(site_file.read_text("utf-8", errors="replace"))
+        known_sites = seller_sites(site_file.read_text("utf-8", errors="replace"), servers)
     except Exception:
         pass
     iocs = IocSet({k: {} for k in IOC_KINDS})
@@ -648,7 +667,14 @@ def update_indicators(offline=False):
     iocs.nfiles, iocs.missing = parsed, missing
     # without Echap's own split, only addresses that look like an ordinary website (name.com, www.name.com) count as one
     sites = {d for d in sites if (d in known_sites if known_sites else d.count(".") == 1 or d.startswith("www."))}
+    # on both of Echap's lists: users.name.com is a server; name.com itself can be either one
+    sites = {d for d in sites if d not in servers or PLAIN_SITE.fullmatch(d)}
     iocs.sites = frozenset(sites - other - set(BUILTIN_IOCS["domain-name:value"]))
+    iocs.mixed = frozenset(iocs.sites & servers)
+    doms = iocs["domain-name:value"]
+    for d in [d for d in doms if d not in BUILTIN_IOCS["domain-name:value"]
+              and (d.startswith("waws-prod-") or any(d == x or d.endswith("." + x) for x in SHARED_SERVERS))]:
+        del doms[d]
     total = sum(len(v) for k, v in iocs.items() if k != WATCH) + sum(len(v) for v in iocs[WATCH].values())
     return iocs, parsed, total
 
@@ -2105,7 +2131,7 @@ def deep_scan(scanner, outdir):
         for pth in DEEP_PATH.findall(data):
             names.add(pth.rsplit(b"/", 1)[-1].decode("ascii", "ignore"))
     io = scanner.iocs
-    hits, sites = [], set()
+    hits, sites, mixed = [], set(), False
     for t in tokens:
         if t in io["app:id"] and len(t) > 7:   # a very short name (x.cpe) can be anything in free text
             hits.append(("app", t, io["app:id"][t]))
@@ -2123,6 +2149,7 @@ def deep_scan(scanner, outdir):
                     hits.append(("server", t, io["domain-name:value"][d]))
                     if d in getattr(io, "sites", ()):
                         sites.add(hits[-1])
+                        mixed = mixed or d in getattr(io, "mixed", ())
                     break
     for n in names:
         if n and n in io["file:name"]:
@@ -2140,11 +2167,16 @@ def deep_scan(scanner, outdir):
     pegasus = [h for h in hits if "pegasus" in str(h[2]).lower() or "nso" in str(h[2]).lower()]
     if hits and set(hits) <= sites:
         # the public lists mix a spy app maker's ordinary website with its servers, and looking one up is not an infection
-        scanner.add("Deep scan of Android's own records", "warn",
+        f = scanner.add("Deep scan of Android's own records", "warn",
+                    ("Part of the phone's system report couldn't be read, so the deep scan isn't complete: keep the phone unlocked "
+                     "and plugged in, and scan again. " if lost else "") +
                     f"Searched the {source}. The phone's records mention the website of a company that sells spy apps. "
                     "This can just mean someone looked it up in the browser. If nobody did, someone may have downloaded a spy app "
-                    "from it: check the list of apps carefully. " + STALKER_WARNING,
+                    "from it: check the list of apps carefully. " +
+                    ("The spy app itself can use this address too, so don't rule it out. " if mixed else "") + STALKER_WARNING,
                     [f"{kind}: {val}  ->  {fam}" for kind, val, fam in hits[:200]])
+        if lost:
+            f.unread = True
     elif hits:
         scanner.add("Deep scan of Android's own records", "bad",
                     ("PEGASUS / NSO TRACES FOUND. " if pegasus else "") +

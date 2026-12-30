@@ -94,6 +94,17 @@ final class LinkCheck {
             r.links.add(raw);
             checkUrl(raw, r, knownBadDomain);
         }
+        // Texts often leave out https://, and no list of endings is ever complete (.in, .services, .help): look every
+        // name with a dot in it up on the known-bad list. Only a hit counts as a link here.
+        for (String w : text.split("[^\\p{L}\\p{N}.-]+")) {
+            String h = w.replaceAll("^[.-]+|[.-]+$", "").toLowerCase(Locale.ROOT);
+            if (h.length() < 4 || h.length() > 253 || h.indexOf('.') < 0) continue;
+            boolean done = false;
+            for (String l : r.links) if (l.toLowerCase(Locale.ROOT).contains(h)) { done = true; break; }
+            if (done || knownBadDomain.apply(h) == null) continue;
+            r.links.add(h);
+            checkUrl(h, r, knownBadDomain);
+        }
         // pressure wording alone is common in real messages; together with a link it's the classic scam-text shape
         if (words >= 2 && !r.links.isEmpty()) r.flag(2, "Several pressure/scam phrases together with a link (typical of scam texts)");
         if (r.links.isEmpty() && words == 0) r.reasons.add("No links found in this text.");

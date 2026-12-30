@@ -43,9 +43,16 @@ final class Safety {
         try {
             a.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception ignored) { }
-        // Opened from another app's Share menu? Then this screen lives in THAT app's task: close only ourselves.
-        if (a instanceof LinkCheckActivity && !a.isTaskRoot()) a.finish();
-        else a.finishAndRemoveTask();   // removes the whole Pegasaurus task, so nothing is left in recent apps
+        // A tool screen can only close itself: finishAndRemoveTask() clears recent apps only from a task's first screen.
+        // So every Pegasaurus task is removed as a whole. (A link shared from another app opens in THAT app's task, which
+        // isn't in this list; there only our own screen closes.)
+        try {
+            for (android.app.ActivityManager.AppTask t : a.getSystemService(android.app.ActivityManager.class).getAppTasks()) {
+                try { t.finishAndRemoveTask(); } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        if (a.isFinishing()) return;
+        if (a.isTaskRoot()) a.finishAndRemoveTask(); else a.finish();
     }
 
     /** Swaps the home-screen icon between "Pegasaurus" and a plain "Notes" icon. The normal icon is always restored if anything fails. */

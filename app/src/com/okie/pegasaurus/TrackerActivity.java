@@ -190,13 +190,20 @@ public class TrackerActivity extends StepActivity {
     }
 
     private void tick() {
+        if (!bluetoothOn()) { failed = true; stop(); return; }   // the scan is gone, and doesn't come back by itself
+        if (!locationOn()) {   // Android delivers nothing now, so this time doesn't count
+            started = System.currentTimeMillis();
+            render();
+            status.setText("Paused: turn Location on in quick settings. Android hides nearby trackers from apps while it's off."
+                    + (seen.isEmpty() ? "" : "\n" + seen.size() + " tracker(s) heard so far."));
+            ui.postDelayed(tickRun, 1000);
+            return;
+        }
         long el = (System.currentTimeMillis() - started) / 1000;
         render();
         beep();
         if (el >= 120 && target == null) { stop(); return; }
-        status.setText("Listening… " + (120 - el) + "s left · " + seen.size() + " tracker(s) heard"
-                + (el > 20 && seen.isEmpty() ? "\nNothing yet. If Location is off in quick settings, turn it on; "
-                + "Android needs it for Bluetooth scans." : ""));
+        status.setText("Listening… " + (120 - el) + "s left · " + seen.size() + " tracker(s) heard");
         ui.postDelayed(tickRun, 1000);
     }
 
@@ -226,6 +233,13 @@ public class TrackerActivity extends StepActivity {
 
     private boolean failed;
 
+    private boolean bluetoothOn() {
+        try {
+            BluetoothManager bm = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+            return bm != null && bm.getAdapter() != null && bm.getAdapter().isEnabled();
+        } catch (Exception e) { return true; }
+    }
+
     private boolean locationOn() {
         android.location.LocationManager lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
         if (lm == null) return true;
@@ -245,10 +259,11 @@ public class TrackerActivity extends StepActivity {
         render();
         int sep = 0;
         for (Seen s : seen.values()) if (s.separated) sep++;
-        status.setText(failed ? "The Bluetooth scan couldn't run, so this says nothing about trackers. Turn Bluetooth off and on, then press Start again."
+        status.setText(failed ? "The Bluetooth scan stopped or couldn't run, so this isn't an all clear. Turn Bluetooth off and on, then press Start again."
                 : seen.isEmpty() && !locationOn() ? "Not checked: Location is off, so Android hides nearby trackers from apps. Turn Location on, then press Start again."
                 : seen.isEmpty() && !full ? "Stopped early, so this isn't an all clear. Press Start and leave it on for the full 2 minutes."
                 : seen.isEmpty() ? "Done. No trackers heard nearby. ✓"
+                : !full ? "Stopped early, so this isn't a full check. " + seen.size() + " tracker(s) heard so far" + (sep > 0 ? ", " + sep + " away from its owner. Check those first." : ".")
                 : "Done. " + seen.size() + " tracker(s) heard" + (sep > 0 ? ", " + sep + " away from its owner. Check those first." : "."));
     }
 

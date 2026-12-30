@@ -59,7 +59,29 @@ public class WatchJob extends JobService {
     @Override
     public boolean onStopJob(JobParameters params) { return true; }
 
+    /** The dangerous files in a result, as WatchJob remembers them: each file's place, and what it really is. */
+    static Set<String> highItems(FileScanner.Result r) {
+        Set<String> items = new HashSet<>();
+        for (Finding f : r.findings) {
+            if (f.sev != Sev.HIGH) continue;
+            boolean any = false;
+            for (String why : f.reasons) {
+                if (why == null || why.startsWith("SHA-256 ")) continue;
+                items.add(why);
+                any = true;
+            }
+            if (!any && f.title != null) items.add(f.title);
+        }
+        return items;
+    }
+
+    /** The person just saw a full file scan: that's the new starting point, so only files that come later are news. */
+    static void seen(Context c, FileScanner.Result r) {
+        Prefs.setFileHighItems(c, highItems(r));
+    }
+
     private static void check(Context c) {
+        if (!FileScanner.hasAccess(c)) return;   // it would see nothing, and forget the dangerous files it knows about
         Prefs.setLastFileWalk(c, System.currentTimeMillis());
         FileScanner.Result r = new FileScanner(c, null).run();
         int high = 0;
@@ -82,7 +104,11 @@ public class WatchJob extends JobService {
         Prefs.setLastFileHigh(c, high);
         Set<String> before = Prefs.fileHighItems(c);
         Prefs.setFileHighItems(c, items);
-        if (before == null) return;   // first walk: just remember what's already there, no alert
+        if (before == null) {   // no starting point yet: some of this may be old, but one of them may be new
+            if (high > 0) ScanJob.tell(c, ScanJob.uniqueId(5), "Pegasaurus: please open the app",
+                    "A check of your files found something that needs a look. Open Pegasaurus to see it.", true);
+            return;
+        }
         Set<String> fresh = new HashSet<>(items);
         fresh.removeAll(before);
         if (fresh.isEmpty()) return;

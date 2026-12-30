@@ -281,7 +281,7 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
 - 146. **New apps stay marked NEW until you've seen them.** The background scan used up that news before anyone opened the app.
 - 147. **PC: visiting a spy app maker's website isn't an infection.** One look at mspy.com could end in "Known spyware was FOUND".
   It's now a thing to check.
-  Echap's own list says which addresses are websites and which are the servers spy apps report to: servers still count as found.
+  Echap's own list says which addresses are websites and which are the servers spy apps report to: servers still count as found. (Corrected in 157: some addresses are both.)
 - 148. **PC: a partly unreadable system report can't end in "No match"**: the system logs are read too, and no kind of damaged zip can
   stop the scan.
 - 149. **PC: the result buttons still work after the cable drops** (the phone's identity is read at the start, not at the end). "It's
@@ -289,3 +289,24 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
 - 150. **Tracker search never says "no trackers" unless it really listened.** The screen turning off, Location being off or a failed
   Bluetooth scan could end in "No trackers heard nearby ✓". The screen now stays on, and an unfinished search says so.
 - 151. **SIM and setting alerts open a fresh scan too**, like the other alerts (142).
+
+## Daily research, 2026-12-29
+- 152. **CyberDakait** (Group-IB, Dec 2026: fake bank apps in India that read texts and forward calls; about 18,000 phones): 33 app
+  fingerprints, 5 servers, 64 fake bank pages. The addresses were cross-checked in two public collections. The PC scan gets only the
+  servers: tapping a scam link isn't an infection.
+- Checked, nothing to add: MVT, Echap, Zimperium and ESET lists and CISA's exploited list unchanged for Android; Doctor Web's 2026 and
+  Q4 reviews (sample fingerprints only, no names or servers). No new mercenary spyware indicators, AI-app attack, tracker or SIM trick.
+- 153. **Quick exit clears recent apps from every screen.** From a tool screen it closed only that screen, and the scan results stayed
+  one tap away in recent apps.
+- 154. **The first dangerous file after PROTECT ME sets off an alert.** It used to be taken for something that was always there.
+- 155. **Undo gives access back to one app only.** Undoing "take away screen-reading access" for one app gave it back to every app it
+  had been taken from, and switched off helpers turned on since.
+- 156. **Tracker search only counts time it could really hear.** Location off pauses the two minutes; Bluetooth off ends the search.
+- 157. **PC deep scan: fewer false alarms, fewer misses.** Shared services that ordinary apps use (Umeng, 360 Jiagu, AppRTC, an Azure
+  front door) no longer mean "known spyware". Addresses that are both a seller's site and a spy app's server: server-style names
+  (users.name.com) count as found; the plain website stays "check this", and the text says the spy app may use it too. A partly
+  unreadable report always says so.
+- 158. **Link check finds known bad addresses written without https://**, whatever their ending. "Visit cardprotections.in" used to
+  come out as "no links found".
+- 159. **File alerts: nothing forgotten, nothing repeated.** A check without file access no longer wipes the memory of dangerous files; a
+  file already seen in the app isn't announced as new; after background protection was off, the first check speaks up.
