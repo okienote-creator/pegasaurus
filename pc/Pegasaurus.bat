@@ -1,6 +1,14 @@
 @echo off
 rem Pegasaurus for Windows: double-click this file.
 cd /d "%~dp0"
+if not exist "%~dp0Pegasaurus-App.pyw" (
+  echo.
+  echo  Windows only opened this one file from inside the ZIP.
+  echo  Right-click the ZIP, choose "Extract All", then double-click Pegasaurus.bat in the new folder.
+  echo.
+  pause
+  exit /b
+)
 where py >nul 2>nul
 if %errorlevel%==0 (
   start "" pyw "%~dp0Pegasaurus-App.pyw"

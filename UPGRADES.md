@@ -310,3 +310,30 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
   come out as "no links found".
 - 159. **File alerts: nothing forgotten, nothing repeated.** A check without file access no longer wipes the memory of dangerous files; a
   file already seen in the app isn't announced as new; after background protection was off, the first check speaks up.
+
+## Daily research, 2026-12-30
+- 160. **7,666 more known malware apps recognised by their exact file**, plus 149 of their servers (Zimperium's public list,
+  github.com/Zimperium/IOC): ClayRat, GodFather, Hook, FatBoyPanel, Gigabud, RatHat, ToxicPanda, BTMOB and about 40 more families.
+  Earlier runs only checked that list for changes and never took in what was already there. The phone and PC apps use the same file
+  (pc/tools/known-malware.txt; build.sh copies it, pc/tools/make-malware-list.py rebuilds it). Left out: iPhone files, apps that only
+  use virtualization, shared hosting, old server names, and 106,000 one-off SMS stealers from 2022-2024 (would make the app much bigger).
+- 161. **26 more malware app names**, each in two separate sources: Bazuka, Perseus and Hirudo (ThreatFabric), Mirax (Cleafy, Group-IB),
+  Godfather Tech (CloudSEK), three app-lockers with Midnight Mimosa (Bitdefender), phone-bill fraud apps (CERT Polska). Also in the daily
+  phone update. Servers of Bazuka, Godfather Tech, DevilNFC, Mirax, SuperCard X and GravityRAT (Lookout, Nov 2026).
+- 162. **Candiru's servers** (Citizen Lab "AdFection", Oct 2026: spyware sent through ads) in the phone's link, VPN and DNS checks. Not in
+  the PC scan: these ads made huge numbers of ordinary phones contact such servers, so a trace is not a sign of infection.
+- Checked, nothing to add: Kaspersky's fake VPN app (Dec 30) uses CVE-2026-43284, which the app already checks (needs the 2026-11-05
+  patch); no app name or server was published. MVT, Echap, ESET and Doctor Web lists unchanged; CISA's new entries are company servers.
+  Still no January 2027 Android or Samsung bulletin.
+- 163. **PC: apps are checked by who signed them.** The scan had 483 spyware makers' certificates but never compared them with the apps on
+  the phone, so a spy app under a new name could be missed. It reads only the signature part of each app file, not the whole app.
+- 164. **PC: an app whose file couldn't be read is never counted as clean.** It's named, and the result says the check wasn't complete.
+  Apps that exist only in a work profile or Secure Folder are now read too.
+- 165. **Leaving during a scan no longer silences the alert.** A dangerous file counts as seen only once the result was on screen.
+- 166. **Link check: links without https:// with any ending** (dhl-parcel.cyou/ab12), and names with look-alike Russian or Greek letters.
+  A long text says that only its first 4,000 characters were checked.
+- 167. **PC window:** one phone on both Wi-Fi and cable is one phone, not "more than one"; a phone app download that was cut off is thrown
+  away and downloaded again; "Replace it and scan again" goes away once the old app was replaced; opening Pegasaurus.bat inside the ZIP
+  says to extract it first; odd characters in a phone's model name can't stop the report on Windows.
+- 168. **16 spy apps get their own name.** Echap writes some headings as "name :" with an extra space, so JJSpy, KidsShield, NexSpy,
+  WebWatcher, Spylix and others were found but reported as "RealtimeSpy" or "AndroidPolice". Fixed in the reader and the built-in list.

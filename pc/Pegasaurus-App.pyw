@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import tkinter as tk
@@ -76,7 +77,7 @@ def python_exe():
 
 def find_apk():
     for p in (HERE / APK_NAME, HERE.parent / "release" / APK_NAME, Path.home() / "Downloads" / APK_NAME):
-        if p.exists() and p.stat().st_size > 100_000:
+        if p.exists() and p.stat().st_size > 100_000 and zipfile.is_zipfile(p):   # not a download that was cut off
             return p
     return None
 
@@ -275,6 +276,9 @@ class App(tk.Tk):
                     out = ""
                 devs = [l.split() for l in out.splitlines()[1:] if l.strip()]
                 ready = [d for d in devs if len(d) > 1 and d[1] == "device"]
+                if len(ready) > 1:   # the same phone on Wi-Fi and on the cable is one phone
+                    one = P.same_phone(self.adb, [d[0] for d in ready])
+                    ready = [d for d in ready if d[0] in one]
                 if len(ready) > 1:
                     self.q.put(("phone", "many", ""))
                 elif ready:
@@ -347,7 +351,7 @@ class App(tk.Tk):
                         if not chunk:
                             break
                         f.write(chunk)
-                if tmp.stat().st_size > 100_000 and tmp.read_bytes()[:2] == b"PK":
+                if tmp.stat().st_size > 100_000 and zipfile.is_zipfile(tmp):
                     tmp.replace(HERE / APK_NAME)
                     apk = HERE / APK_NAME
                 else:
@@ -477,6 +481,8 @@ class App(tk.Tk):
                 self.set_step("app", "failed")
             if tail.startswith("The Pegasaurus already on this phone is an older version (1.0)"):
                 self.old_app = True
+            elif tail.startswith("Installed."):   # the old one was replaced
+                self.old_app = False
         m = re.match(r"Full report: (.+report\.html)\s*$", line)
         if m:
             self.report_dir = Path(m.group(1)).parent

@@ -29,7 +29,7 @@ public class WatchJob extends JobService {
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (!on || !FileScanner.hasAccess(c)) {
             js.cancel(JOB_ID);
-            if (!on) Prefs.setFileHighItems(c, null);   // off forgets; turning on again re-seeds quietly
+            if (!on) Prefs.setFileHighItems(c, null);   // off forgets
             return;
         }
         long wait = MIN_GAP - (System.currentTimeMillis() - Prefs.lastFileWalk(c));

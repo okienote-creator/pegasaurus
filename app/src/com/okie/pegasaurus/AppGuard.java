@@ -66,6 +66,24 @@ final class AppGuard {
         bad("MoYu / BADBOX 2.0: sideloaded TV apps that rent out your internet to strangers (Deepfield, 2026)",
                 "com.android.tigertv", "com.android.tigersport", "com.android.mioplus",
                 "com.android.miosport", "com.android.vo_vivo", "com.android.vo_fixture");
+        // Daily research Dec 30 2026: each name is in two separate sources
+        bad("Bazuka: banking trojan that shows a fake home screen while it works (ThreatFabric, Nov 2026)",
+                "com.tiktok.premium", "com.tiktok.premium.pro");
+        bad("Perseus: remote-control trojan hidden in free TV apps, reads your notes (ThreatFabric, 2026)",
+                "com.xcvuc.ocnsxn", "com.tvtapps.live", "com.streamview.players");
+        bad("Hirudo: swaps your real bank app for a fake copy (ThreatFabric, Oct 2026)",
+                "com.onev.vip", "com.koishort.app", "com.zoyatv.app",
+                "com.zk7qpx.mv9wlt", "com.r9nkvx.qw2mpl");
+        bad("Mirax: remote-control trojan spread by ads for streaming apps (Cleafy, Group-IB, 2026)",
+                "org.lgvvfj.pluscqpuj", "org.yjeiwd.plusdc71", "org.dawme.secure5ny",
+                "org.azgaw.managergst1d", "org.xifbep.utilityt50", "net.wgrjvz.toolyt93a",
+                "org.xrmhvlfx.litewnj3h");
+        bad("Godfather Tech: remote-control and bank-fraud kit (CloudSEK, Nov 2026)",
+                "com.ninja.magic.safe", "net.mobile.gateway.sn55", "com.icontrol.protector");
+        bad("Midnight Mimosa: malware found in this app-lock app (Bitdefender, 2026)",
+                "com.mobile.applock.en", "com.mobile.applock.wt", "com.mobile.applock.tg");
+        bad("Phone-bill fraud app: secretly runs up charges on your phone bill (CERT Polska, Sep 2026)",
+                "com.messages.sms.messenger.textmessage.owyo", "com.ms.phonecleaner.clean.junk.pkoza", "com.colorsms.poetry.messages");
         // Doctor Web: github.com/DoctorWebLtd/malware-iocs (Android.MagicAd.1). Ad malware, not spyware, so "check", not an alarm.
         for (String p : new String[]{
                 "com.aerovia.mobile", "com.anime.wallpapers.aesthetic", "com.billhub.apps",

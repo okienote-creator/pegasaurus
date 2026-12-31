@@ -230,6 +230,115 @@ class ADB:
         return None if v in ("", "null") else v
 
 
+class PhoneFile:
+    """A file on the phone that can be read piece by piece, so an app's signature can be checked without copying the
+    whole app (some are bigger than 1 GB)."""
+    CHUNK = 65536
+
+    def __init__(self, adb, path):
+        self.adb, self.path, self.pos, self.cache = adb, path.replace("'", "'\\''"), 0, {}
+        size = adb.sh(f"stat -c %s '{self.path}'")
+        if not size.isdigit() or not int(size):
+            raise OSError("can't read the file")
+        self.size = int(size)
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = max(0, off + (0 if whence == 0 else self.pos if whence == 1 else self.size))
+        return self.pos
+
+    def read(self, n=-1):
+        end = self.size if n is None or n < 0 else min(self.size, self.pos + n)
+        out = b""
+        while self.pos < end:
+            i = self.pos // self.CHUNK
+            if i not in self.cache:
+                want = min(self.CHUNK, self.size - i * self.CHUNK)
+                got = self.adb.raw("exec-out", f"dd if='{self.path}' bs={self.CHUNK} skip={i} count=1 2>/dev/null")
+                if len(got) != want:
+                    raise OSError("the phone didn't send the file")
+                self.cache[i] = got
+            part = self.cache[i][self.pos % self.CHUNK:][:end - self.pos]
+            out += part
+            self.pos += len(part)
+        return out
+
+
+def _der(b, i):
+    """One ASN.1 item at i: (tag, where its content starts, where it ends)."""
+    n, h = b[i + 1], 2
+    if n & 128:
+        k = n & 127
+        n, h = int.from_bytes(b[i + 2:i + 2 + k], "big"), 2 + k
+    if i + h + n > len(b):
+        raise ValueError("cut off")
+    return b[i], i + h, i + h + n
+
+
+def apk_certs(f):
+    """The certificates an app file is signed with, as {(sha1, sha256)}. f is any seekable file. Raises when unreadable."""
+    import hashlib
+    import struct
+
+    def piece(b, o):
+        n = struct.unpack_from("<I", b, o)[0]
+        if o + 4 + n > len(b):
+            raise ValueError("cut off")
+        return b[o + 4:o + 4 + n], o + 4 + n
+    found = set()
+    size = f.seek(0, 2)
+    f.seek(max(0, size - 65557))
+    tail = f.read()
+    e = tail.rfind(b"PK\5\6")
+    if e < 0:
+        raise ValueError("not an app file")
+    cd = struct.unpack_from("<I", tail, e + 16)[0]
+    if cd >= 32:
+        f.seek(cd - 24)
+        foot = f.read(24)
+        n = struct.unpack("<Q", foot[:8])[0]
+        if foot[8:] == b"APK Sig Block 42" and 24 <= n <= min(cd - 8, 32 << 20):
+            f.seek(cd - n)
+            block, i = f.read(n - 24), 0
+            while i + 12 <= len(block):
+                ln, kind = struct.unpack_from("<QI", block, i)
+                v = block[i + 12:i + 8 + ln]
+                i += 8 + ln
+                if kind in (0x7109871a, 0xf05368c0, 0x1b93ad61):   # signature schemes v2, v3 and v3.1
+                    signers, o = piece(v, 0)[0], 0
+                    while o < len(signers):
+                        signer, o = piece(signers, o)
+                        data = piece(signer, 0)[0]
+                        _, q = piece(data, 0)
+                        found.add(piece(piece(data, q)[0], 0)[0])
+    if not found:   # old apps: the certificate is in META-INF
+        with zipfile.ZipFile(f) as z:
+            for info in z.infolist():
+                if re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", info.filename, re.I) and info.file_size < 1 << 20:
+                    b = z.read(info)
+                    _, i, _ = _der(b, 0)          # ContentInfo
+                    _, _, i = _der(b, i)          # its type
+                    _, i, _ = _der(b, i)          # [0]
+                    _, i, end = _der(b, i)        # SignedData: version, digests, content, [0] certificates
+                    while i < end:
+                        tag, s, nxt = _der(b, i)
+                        if tag == 0xA0:
+                            while s < nxt:
+                                _, _, stop = _der(b, s)
+                                found.add(b[s:stop])
+                                s = stop
+                            break
+                        i = nxt
+    if not found:
+        raise ValueError("no signature found")
+    return {(hashlib.sha1(x).hexdigest(), hashlib.sha256(x).hexdigest()) for x in found}
+
+
 FAIL_RE = re.compile(r"exception|failure|error:|permission denial|not allowed|unknown package", re.I)
 
 
@@ -283,13 +392,27 @@ def wireless_connect(adb_path):
     return conn
 
 
+def same_phone(adb_path, serials):
+    """adb lists one phone twice when it's on Wi-Fi and on the cable (or under two Wi-Fi names). Then only one of the
+    names is returned, the cable first. Two real phones stay two."""
+    if len(serials) < 2:
+        return serials
+    ids = set()
+    for s in serials:   # the boot id is different for every phone; cheap phones can share a serial number
+        out = run_tool([adb_path, "-s", s, "shell", "getprop ro.serialno; cat /proc/sys/kernel/random/boot_id"], 10).split()
+        if len(out) != 2 or not re.fullmatch(r"[0-9a-f-]{36}", out[1]):
+            return serials
+        ids.add(tuple(out))
+    return serials if len(ids) > 1 else sorted(serials, key=lambda s: ":" in s or "._adb-tls" in s)[:1]
+
+
 def wait_for_device(adb_path, serial):
     say("Looking for the phone...")
     for i in range(90):
         out = run_tool([adb_path, "devices"])
         devs = [l.split() for l in out.splitlines()[1:] if l.strip()]
         devs = [d for d in devs if len(d) >= 2 and (not serial or d[0] == serial)]
-        ready = [d[0] for d in devs if d[1] == "device"]
+        ready = same_phone(adb_path, [d[0] for d in devs if d[1] == "device"])
         if len(ready) == 1:
             return ready[0]
         if len(ready) > 1:
@@ -390,6 +513,10 @@ ANDROID_KINDS = ("app:id", "android-property:name", "android-property-name:value
 # tzrat, promptspy), Cyble (CorpMDM "Cargo Hijack", Dec 22), CyberXTron (RatHat, Dec 12).
 BUILTIN_IOCS = {
     "file:hashes.sha256": {
+        **{h: "Bazuka (ThreatFabric)" for h in (
+            "f046b50166c8229b49839eeebcc7fd14bf3f198e4ec1bfde8a5b271e1407dec5",
+            "4d572669d6000304a692874c1583021dfdb4f2f113ea487e470f7e4c486e503a",
+            "3cb8711a51331123247476eef768c435d6286a21cd8ac5479a6276349632c82b")},
         "a20808c5b9e399332eea33c8037182c2811b93a850791e970d8826658d21916a": "GhostBroker (ESET)",
         "b6da1611b0c069e449b3f497ea55b59e7a9f3271ff2b208485d8f1f86f46c9c4": "GhostBroker (ESET)",
         "6e7c435eb3a492dc11fce7660b8c833a5cb27f3d7f394ee39e1c2bd5194011d9": "TZRat (ESET)",
@@ -429,6 +556,17 @@ BUILTIN_IOCS = {
             "aifacecloud.com", "goaimb.com", "proczone.com", "gvvt1.com", "playstations.click",
             "uscelluliar.com", "gstatic2.com", "glogstatic.com", "ytimg2.com", "gmsstatic.com",
             "sliidee.com", "newsroomlabss.com", "fbgraph.com", "dllpgd.click")},
+        **{d: "GravityRAT (Lookout)" for d in (
+            "an-east.androidannotations.com", "api.androiddevpool.com", "api.androidwebsys.com",
+            "connectivity.androidstaticserve.com", "meta.androidasynclib.com", "static.androidufslib.com")},
+        "brokerok.org": "Bazuka (ThreatFabric)",
+        "gargona.cash": "Bazuka (ThreatFabric)",
+        "beta666888.cc": "Godfather Tech (CloudSEK)",
+        "ts5025.cc": "Godfather Tech (CloudSEK)",
+        "nfcrackatm.com": "DevilNFC card stealer (Cleafy)",
+        "spicynagets.shop": "DevilNFC card stealer (Cleafy)",
+        "ilovepng.info": "Mirax (Cleafy)",
+        "api.kingcardnfc.com": "SuperCard X card stealer (Cleafy)",
         "mgardownload.com": "PromptSpy (ESET)",
         "m-mgarg.com": "PromptSpy (ESET)",
     },
@@ -463,6 +601,32 @@ BUILTIN_IOCS = {
         "com.android.sys.prot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
         "com.android.sys.gmsprot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
         "com.android.sys.bcprot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
+        "com.tiktok.premium": "Bazuka",
+        "com.tiktok.premium.pro": "Bazuka",
+        "com.xcvuc.ocnsxn": "Perseus",
+        "com.tvtapps.live": "Perseus",
+        "com.streamview.players": "Perseus",
+        "com.onev.vip": "Hirudo",
+        "com.koishort.app": "Hirudo",
+        "com.zoyatv.app": "Hirudo",
+        "com.zk7qpx.mv9wlt": "Hirudo",
+        "com.r9nkvx.qw2mpl": "Hirudo",
+        "org.lgvvfj.pluscqpuj": "Mirax",
+        "org.yjeiwd.plusdc71": "Mirax",
+        "org.dawme.secure5ny": "Mirax",
+        "org.azgaw.managergst1d": "Mirax",
+        "org.xifbep.utilityt50": "Mirax",
+        "net.wgrjvz.toolyt93a": "Mirax",
+        "org.xrmhvlfx.litewnj3h": "Mirax",
+        "com.ninja.magic.safe": "Godfather Tech",
+        "net.mobile.gateway.sn55": "Godfather Tech",
+        "com.icontrol.protector": "Godfather Tech",
+        "com.mobile.applock.en": "Midnight Mimosa (Bitdefender)",
+        "com.mobile.applock.wt": "Midnight Mimosa (Bitdefender)",
+        "com.mobile.applock.tg": "Midnight Mimosa (Bitdefender)",
+        "com.messages.sms.messenger.textmessage.owyo": "Phone-bill fraud (CERT Polska)",
+        "com.ms.phonecleaner.clean.junk.pkoza": "Phone-bill fraud (CERT Polska)",
+        "com.colorsms.poetry.messages": "Phone-bill fraud (CERT Polska)",
         "x.cpe": "XCPE, built into some TV boxes (Google)",
         "com.abc.nexus": "XCPE, built into some TV boxes (Google)",
         "com.android.system.ntp": "XCPE, built into some TV boxes (Google)",
@@ -489,7 +653,30 @@ def add_builtin_iocs(iocs):
         bucket = iocs.setdefault(kind, {})
         for k, fam in items.items():
             bucket.setdefault(k, fam)
+    for kind, items in malware_list().items():
+        bucket = iocs.setdefault(kind, {})
+        for k, fam in items.items():
+            bucket.setdefault(k, fam)
     return iocs
+
+
+def malware_list():
+    """tools/known-malware.txt: Android malware app fingerprints and servers from Zimperium (same file as the phone app).
+    A missing or damaged file only means fewer fingerprints: the other lists still work."""
+    sha, dom, fam = {}, {}, None
+    try:
+        text = (TOOLS / "known-malware.txt").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        text = ""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            fam = s[1:].strip() + " malware (Zimperium)"
+        elif fam and re.fullmatch(r"[0-9a-f]{64}", s):
+            sha[s] = fam
+        elif fam and re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", s):
+            dom[s] = fam
+    return {"file:hashes.sha256": sha, "domain-name:value": dom}
 
 
 def http_get(url, dest, check=None):
@@ -928,14 +1115,22 @@ class Scanner:
             first = re.search(r"firstInstallTime=([\d\- :]+)", dump)
             ops = parse_appops(a.sh(f"appops get {pkg}"))
             info = {"granted": granted, "first": first.group(1).strip() if first else "",
-                    "ops": ops, "sha256": None, "path": None}
+                    "ops": ops, "sha256": None, "path": None, "certs": None}
             if self.hash_apks:
                 path = a.sh(f"pm path {pkg}").splitlines()
-                base = next((p[8:] for p in path if p.endswith("base.apk")), path[0][8:] if path else None)
+                base = next((p[8:] for p in path if p.endswith("base.apk")),
+                            next((p[8:] for p in path if p.startswith("package:/")), None))
+                # an app that's only in another profile (work, Secure Folder): 'pm path' says nothing, the app list did
+                base = base or self.apk_paths.get(pkg)
                 if base:
                     info["path"] = base
                     h = a.sh(f"sha256sum '{base}'").split()
-                    info["sha256"] = h[0].lower() if h else None
+                    info["sha256"] = h[0].lower() if h and re.fullmatch(r"[0-9A-Fa-f]{64}", h[0]) else None
+                    if not a.lost:
+                        try:
+                            info["certs"] = apk_certs(PhoneFile(a, base))
+                        except Exception:   # unreadable or damaged: counted as "not checked" below
+                            pass
             self.pkginfo[pkg] = info
             if i % 10 == 0 or i == n:
                 say(f"  {i}/{n}")
@@ -1447,6 +1642,10 @@ class Scanner:
                 watch[k] = wl_ids[k.lower()]
             elif sha and sha in wl_hash and sha not in self.iocs["file:hashes.sha256"]:
                 watch[k] = wl_hash[sha]
+            else:
+                fam = self.cert_family(k, self.iocs.get(WATCH, {}))
+                if fam and not self.cert_family(k, self.iocs):
+                    watch[k] = fam
         for k in watch:
             self.flag(k, "is a monitoring app (can share where you are or what you do)")
         if watch:
@@ -1479,9 +1678,14 @@ class Scanner:
                   if v["sha256"] and v["sha256"] in self.iocs["file:hashes.sha256"]]
             for k, fam in hh:
                 self.flag(k, f"file fingerprint matches KNOWN spyware ({fam})")
-            self.ioc_finding("Known spyware apps (by file fingerprint)", hh,
-                             f"None of the {sum(1 for v in self.pkginfo.values() if v['sha256'])} app files "
-                             "match a known spyware fingerprint.")
+            self.file_finding("Known spyware apps (by file fingerprint)", hh, "sha256",
+                              "app files match a known spyware fingerprint.")
+            # 41b Known spyware by signing certificate: catches a renamed or rebuilt spy app from the same maker
+            ch = [(k, fam) for k in self.pkginfo for fam in [self.cert_family(k, self.iocs)] if fam]
+            for k, fam in ch:
+                self.flag(k, f"is signed by the maker of KNOWN spyware ({fam})")
+            self.file_finding("Known spyware apps (by who signed them)", ch, "certs",
+                              "apps are signed by a known spyware maker.")
         else:
             self.add("Known spyware apps (by file fingerprint)", "skip", "Skipped (--no-hash).")
 
@@ -1884,6 +2088,26 @@ class Scanner:
         f = self.add(title, "warn", f"No match, but {PARTIAL_LISTS}. {what}")
         f.lists_missing = True
         return f
+
+    def cert_family(self, pkg, iocs):
+        """The spyware family whose maker signed this app, or None."""
+        for s1, s256 in sorted((self.pkginfo.get(pkg) or {}).get("certs") or ()):
+            fam = iocs.get("app:cert.sha1", {}).get(s1) or iocs.get("app:cert.sha256", {}).get(s256)
+            if fam:
+                return fam
+        return None
+
+    def file_finding(self, title, hits, key, clean):
+        """Like ioc_finding, for checks that read each app's file: apps that couldn't be read are named, never "OK"."""
+        missing = sorted(k for k, v in self.pkginfo.items() if not v[key])
+        read = len(self.pkginfo) - len(missing)
+        if read or hits or not missing:
+            self.ioc_finding(title, hits, f"None of the {read} {clean}")
+        if missing:
+            f = self.add(title + ": some apps couldn't be read", "warn",
+                         "The phone didn't let Pegasaurus read these apps' files, so this can't say they're clean. Unlock "
+                         "the phone, restart it and scan again.", missing)
+            f.unread = True
 
     def ioc_finding(self, title, hits, clean):
         if hits:   # a match from the built-in list counts just the same
@@ -3208,7 +3432,7 @@ def main():
 
     scanner = Scanner(adb, iocs, hash_apks=not args.no_hash)
     scanner.collect()
-    say("Running 57 checks...\n")
+    say("Running 58 checks...\n")
     scanner.run_checks()
     scanner.run_watch_checks()
     stop_if_lost(scanner)
@@ -3222,7 +3446,7 @@ def main():
             "Indicators": (f"{total} from {nfiles} lists (MVT + stalkerware)" if nfiles else
                            f"only the small built-in list ({total}): the full lists couldn't be downloaded")}
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    outdir = REPORTS / f"{p.get('ro.product.model', 'phone').replace(' ', '_')}_{stamp}"
+    outdir = REPORTS / f"{re.sub(r'[^A-Za-z0-9_.-]+', '_', p.get('ro.product.model') or 'phone')}_{stamp}"
 
     if args.deep or args.everything:
         deep_scan(scanner, outdir)

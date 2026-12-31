@@ -21,7 +21,10 @@ final class LinkCheck {
         void flag(int lvl, String why) { danger = Math.max(danger, lvl); if (!reasons.contains(why)) reasons.add(why); }
     }
 
-    static final Pattern URL = Pattern.compile("(?i)(?<![\\p{L}\\p{N}])((?:https?://|www\\.)[^\\s<>\"']+|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?:com|net|org|info|xyz|top|io|co|me|ly|gl|link|click|live|site|online|app|ru|cn|tk|ml|ga|cf|gq|us|biz|shop|vip|icu|cc|ws|buzz|rest|support|sbs)(?:\\.[a-z]{2})?(?![\\p{L}\\p{N}-])(?:/[^\\s<>\"']*)?)");
+    static final Pattern URL = Pattern.compile("(?i)(?<![\\p{L}\\p{N}])((?:https?://|www\\.)[^\\s<>\"']+"
+            // no list of endings is ever complete: any name.ending followed by /something is a link
+            + "|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?-i:[a-z]{2,24}|[A-Z]{2,24})(?::\\d{1,5})?/[^\\s<>\"']+"
+            + "|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?:com|net|org|info|xyz|top|io|co|me|ly|gl|link|click|live|site|online|app|ru|cn|tk|ml|ga|cf|gq|us|biz|shop|vip|icu|cc|ws|buzz|rest|support|sbs|cyou|loan|country|kim|monster|cfd|qpon|bond)(?:\\.[a-z]{2})?(?![\\p{L}\\p{N}-])(?:/[^\\s<>\"']*)?)");
     static final String[] SHORTENERS = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "ow.ly", "cutt.ly", "rebrand.ly",
             "shorturl.at", "rb.gy", "t.ly", "tiny.cc", "s.id", "bl.ink", "lnkd.in", "qrco.de", "short.gy", "u.to"};
     static final String[] RISKY_TLDS = {"xyz", "top", "tk", "ml", "ga", "cf", "gq", "click", "icu", "buzz", "rest", "sbs",
@@ -37,7 +40,7 @@ final class LinkCheck {
              "amazon.fr", "amazon.it", "amazon.es", "amazon.com.mx", "amazon.com.br", "amazon.nl", "amazon.se", "amazon.pl",
              "amazon.com.be", "amazon.com.tr", "amazon.ae", "amazon.sa", "amazon.eg", "amazon.sg", "amazon.ie", "amazon.cn", "amazonaws.com", "media-amazon.com", "amazontrust.com"},
             {"google", "google.com", "goo.gl", "youtube.com", "g.co", "googleapis.com", "googleusercontent.com", "gstatic.com"}, {"microsoft", "microsoft.com", "live.com", "office.com", "microsoftonline.com", "microsoft365.com", "microsoftstore.com"},
-            {"netflix", "netflix.com", "netflix.net"}, {"usps", "usps.com"}, {"fedex", "fedex.com"}, {"ups", "ups.com"}, {"dhl", "dhl.com"},
+            {"netflix", "netflix.com", "netflix.net"}, {"usps", "usps.com", "usps.gov"}, {"fedex", "fedex.com"}, {"ups", "ups.com"}, {"dhl", "dhl.com"},
             {"chase", "chase.com"}, {"wellsfargo", "wellsfargo.com", "wf.com"}, {"bankofamerica", "bankofamerica.com", "bofa.com"},
             {"citi", "citi.com", "citibank.com"}, {"venmo", "venmo.com"}, {"cashapp", "cash.app"}, {"zelle", "zellepay.com"},
             {"coinbase", "coinbase.com"}, {"facebook", "facebook.com", "fb.com", "fb.me", "facebookmail.com", "fbcdn.net", "facebook.net"}, {"instagram", "instagram.com", "cdninstagram.com"},
@@ -80,6 +83,9 @@ final class LinkCheck {
             SCAM_WORD_RX[i] = Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(SCAM_WORDS[i]) + "s?(?![\\p{L}\\p{N}])");
     }
 
+    /** English letters mixed with Russian or Greek look-alikes inside one word ("paypal" with a Russian a): nobody writes a real name like that. */
+    static final Pattern MIXED = Pattern.compile("[a-z][a-z0-9]*[\\p{IsCyrillic}\\p{IsGreek}]|[\\p{IsCyrillic}\\p{IsGreek}][\\p{IsCyrillic}\\p{IsGreek}0-9]*[a-z]");
+
     static Result check(String text, Function<String, Known> knownBadDomain) {
         Result r = new Result();
         if (text == null) return r;
@@ -95,13 +101,21 @@ final class LinkCheck {
             checkUrl(raw, r, knownBadDomain);
         }
         // Texts often leave out https://, and no list of endings is ever complete (.in, .services, .help): look every
-        // name with a dot in it up on the known-bad list. Only a hit counts as a link here.
+        // name with a dot in it up on the known-bad list. Only a hit, or a name with
+        // look-alike letters mixed in, counts as a link here.
         for (String w : text.split("[^\\p{L}\\p{N}.-]+")) {
             String h = w.replaceAll("^[.-]+|[.-]+$", "").toLowerCase(Locale.ROOT);
             if (h.length() < 4 || h.length() > 253 || h.indexOf('.') < 0) continue;
-            boolean done = false;
-            for (String l : r.links) if (l.toLowerCase(Locale.ROOT).contains(h)) { done = true; break; }
-            if (done || knownBadDomain.apply(h) == null) continue;
+            boolean done = false, inside = false;
+            for (String l : r.links) {
+                String x = l.toLowerCase(Locale.ROOT).replaceFirst("^https?://", "");
+                // checked already only if it is that link's own site, not the start of a longer name (evil.com / evil.com.au)
+                if (x.startsWith(h) && (x.length() == h.length() || "/:?#".indexOf(x.charAt(h.length())) >= 0)) { done = true; break; }
+                if (x.contains(h)) inside = true;
+            }
+            // 4.7k-ohm is a measurement, not a site
+            boolean fake = !inside && !Character.isDigit(h.charAt(h.lastIndexOf('.') + 1)) && MIXED.matcher(h).find();
+            if (done || (!fake && knownBadDomain.apply(h) == null)) continue;
             r.links.add(h);
             checkUrl(h, r, knownBadDomain);
         }

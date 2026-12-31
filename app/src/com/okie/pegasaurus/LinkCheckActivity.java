@@ -41,20 +41,25 @@ public class LinkCheckActivity extends StepActivity {
         if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
             CharSequence t = null;
             try { t = i.getCharSequenceExtra(Intent.EXTRA_TEXT); } catch (Exception ignored) { }   // malformed extras from another app
-            if (t != null) { box.setText(t.length() > 4000 ? t.subSequence(0, 4000) : t); run(); }
+            if (t != null) { box.setText(t.length() > MAX_BOX ? t.subSequence(0, MAX_BOX) : t); run(); }
         }
     }
+
+    /** More than run() reads, so it notices and says that a long text was only partly checked. */
+    private static final int MAX_BOX = 5000;
 
     private void run() {
         ThreatDb db = ThreatDb.get(this);
         String txt = box.getText().toString();
-        if (txt.length() > 4000) txt = txt.substring(0, 4000);   // keeps the check instant, whatever gets pasted or shared
+        boolean cut = txt.length() > 4000;
+        if (cut) txt = txt.substring(0, 4000);   // keeps the check instant, whatever gets pasted or shared
         LinkCheck.Result r = LinkCheck.check(txt, h -> {
             ThreatDb.Family f = db.matchDomain(h);
             if (f != null) return LinkCheck.Known.of(f);
             String why = LiveRules.domainReason(this, h);
             return why == null ? null : LinkCheck.Known.spyware(why);
         });
+        if (cut) r.flag(1, "This text is long: only the first 4,000 characters were checked. Delete the rest and paste just the part with the link");
         out.removeAllViews();
         int color = r.danger >= 3 ? 0xFFC62828 : r.danger == 2 ? 0xFFE65100 : r.danger == 1 ? 0xFFF9A825 : 0xFF2E7D32;
         LinearLayout c = card(color);

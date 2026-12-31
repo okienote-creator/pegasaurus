@@ -9,6 +9,7 @@ BT="$SDK/build-tools/35.0.0"; JAR="$SDK/platforms/android-35/android.jar"
 python3 -I -c 'import json; assert json.load(open("rules/rules.json"))["format"] == 1' || { echo "rules/rules.json is broken"; exit 1; }
 OUT=build; rm -rf "$OUT"; mkdir -p "$OUT/res" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
+cp pc/tools/known-malware.txt app/assets/known-malware.txt   # one list for both apps
 "$BT/aapt2" compile --dir app/res -o "$OUT/res/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest app/AndroidManifest.xml -A app/assets \
     --java "$OUT/gen" -o "$OUT/unsigned.apk" "$OUT/res/res.zip" --auto-add-overlay

@@ -187,6 +187,23 @@ final class ThreatDb {
                             + "b420b96e0d76702f51ba0e3364da881aaf766e00538059e58fec6b7676a68e6c,"
                             + "299ae5afdf4338e1e5d68656c67719346277deae20d9d013079244302040db7e",
                     "mgardownload.com,m-mgarg.com"},
+            // Citizen Lab, Oct 2026 "AdFection": Candiru's control servers and the servers that pick who gets infected.
+            // Only the link check and the VPN/DNS checks use these. The PC app leaves them out: the ads sent huge numbers of
+            // ordinary phones to such servers, so a trace of one is not a sign of infection (Citizen Lab says so too).
+            {"Candiru", "spyware", "", "", "fearevolve.com,insightenterprisells.com,jobmarcher.com,plasticbells.com,"
+                    + "outdooutcome.com,suggestutterly.com,keyadapter.com,sharethere.net"},
+            // Lookout, Nov 17 2026: GravityRAT (spies on military staff through fake job and tool apps)
+            {"GravityRAT", "malware", "", "", "an-east.androidannotations.com,api.androiddevpool.com,api.androidwebsys.com,"
+                    + "connectivity.androidstaticserve.com,meta.androidasynclib.com,static.androidufslib.com"},
+            // ThreatFabric, Nov 2026 (three dropper/main app files)
+            {"Bazuka", "malware", "", "f046b50166c8229b49839eeebcc7fd14bf3f198e4ec1bfde8a5b271e1407dec5,"
+                    + "4d572669d6000304a692874c1583021dfdb4f2f113ea487e470f7e4c486e503a,"
+                    + "3cb8711a51331123247476eef768c435d6286a21cd8ac5479a6276349632c82b", "brokerok.org,gargona.cash"},
+            // CloudSEK, Nov 2026 / Cleafy, 2026: tap-to-pay card stealers
+            {"Godfather Tech", "malware", "", "", "beta666888.cc,ts5025.cc"},
+            {"DevilNFC", "malware", "", "", "nfcrackatm.com,spicynagets.shop"},
+            {"Mirax", "malware", "", "", "ilovepng.info"},
+            {"SuperCard X", "malware", "", "", "api.kingcardnfc.com"},
     };
 
     final List<Family> families = new ArrayList<>();
@@ -221,6 +238,7 @@ final class ThreatDb {
             try { db.parse(new JSONObject(readAll(c.getAssets().open(FILE)))); } catch (Exception e2) { db = new ThreatDb(); }
         }
         db.addBuiltins();
+        db.addMalwareList(c);
         return db;
     }
 
@@ -249,6 +267,30 @@ final class ThreatDb {
      */
     static String typeOf(String name, String type) {
         return "spyware".equals(type) && "BTMOB".equalsIgnoreCase(name) ? "malware" : type;
+    }
+
+    /**
+     * Android malware apps (exact file fingerprints) and their servers, from Zimperium's public list. Ships with the app and
+     * is added on every load, so an update of the other lists can't drop it. The same file is used by the PC app.
+     * It never replaces what another list already says about a fingerprint or server.
+     */
+    private void addMalwareList(Context c) {
+        try {
+            int i = -1;
+            for (String line : readAll(c.getAssets().open("known-malware.txt")).split("\n")) {
+                String s = line.trim();
+                if (s.isEmpty() || s.charAt(0) == ';') continue;
+                if (s.charAt(0) == '#') {
+                    String name = s.substring(1).trim();
+                    i = -1;
+                    for (int k = 0; k < families.size(); k++)
+                        if (families.get(k).isMalware() && families.get(k).name.equalsIgnoreCase(name)) { i = k; break; }
+                    if (i < 0) { families.add(new Family(name, "malware", "Zimperium")); i = families.size() - 1; }
+                } else if (i >= 0) {
+                    (s.indexOf('.') < 0 ? sha : dom).putIfAbsent(s, i);
+                }
+            }
+        } catch (Exception e) { /* the other lists still work */ }
     }
 
     private int builtinFamily(String name, String aliases) {
@@ -488,6 +530,7 @@ final class ThreatDb {
                 String s = line.trim();
                 if (s.isEmpty() || s.startsWith("#")) continue;
                 int ind = line.length() - line.replaceAll("^\\s+", "").length();
+                s = s.replaceFirst("^- name\\s+:", "- name:");   // Echap writes some headings as "- name : jjspy"
                 if (ind == 0 && s.startsWith("- name:")) {
                     if (name != null) {
                         StringBuilder al = new StringBuilder();
