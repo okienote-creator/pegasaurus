@@ -167,7 +167,8 @@ final class ThreatDb {
             // Google, 2026: the backdoor in some Android TV boxes
             {"XCPE", "malware", "built into some Android TV boxes at the factory", "", "", "x.cpe,com.abc.nexus,com.android.system.ntp"},
             // Lookout, Jul 2025: MuddyWater (Iranian state group), fake VPN apps spread on Telegram
-            {"DCHSpy", "spyware", "fake Earth VPN, Comodo VPN and Hide VPN apps; MuddyWater", "", "",
+            {"DCHSpy", "spyware", "fake Earth VPN, Comodo VPN and Hide VPN apps; MuddyWater", "",
+                    "comodo-vpn.com,earthvpn.org,iphide.net,n14mit69company.top",
                     "com.earth.earth_vpn,com.comodoapp.comodovpn,com.hv.hide_vpn"},
             // Sophos (Mar 2026), each also named by Kaspersky or on the HaGeZi threat list. Many are made to look like Google's:
             // gvvt1.com is NOT Google's gvt1.com, ytimg2.com is NOT ytimg.com.
@@ -192,6 +193,12 @@ final class ThreatDb {
             // ordinary phones to such servers, so a trace of one is not a sign of infection (Citizen Lab says so too).
             {"Candiru", "spyware", "", "", "fearevolve.com,insightenterprisells.com,jobmarcher.com,plasticbells.com,"
                     + "outdooutcome.com,suggestutterly.com,keyadapter.com,sharethere.net"},
+            // Fake download sites and servers of spy apps dressed up as Signal, ToTok, VPNs or a video player. Phone link check only
+            // (looking at such a page isn't an infection). ESET Oct 2025; Lookout Jul 2025; Recorded Future 2026.
+            {"ProSpy/ToSpy", "malware", "", "", "app-totok.io,signal.ct.ws,sgnlapp.info,com-ae.net,totokapp.info,totok-pro.io"},
+            {"CoreServices", "malware", "fake File Manager", "89204e6f16b97625c774b068e026283283028dcfea0fa31b5c37b52ab5b36a05", ""},
+            {"DragonDoll", "malware", "", "", "datewithmealways.site,datewithmealways.online,digitaladstracking.com"},
+            {"MarkiRAT", "malware", "", "", "pis2ray.online,yeplayer.store,yemplayer.site,sahar2ray.online,migavpn.store,orbitx.site"},
             // Lookout, Nov 17 2026: GravityRAT (spies on military staff through fake job and tool apps)
             {"GravityRAT", "malware", "", "", "an-east.androidannotations.com,api.androiddevpool.com,api.androidwebsys.com,"
                     + "connectivity.androidstaticserve.com,meta.androidasynclib.com,static.androidufslib.com"},
@@ -281,11 +288,14 @@ final class ThreatDb {
                 String s = line.trim();
                 if (s.isEmpty() || s.charAt(0) == ';') continue;
                 if (s.charAt(0) == '#') {
-                    String name = s.substring(1).trim();
+                    String[] h = s.substring(1).split("\\|");   // family | source | type
+                    String name = h[0].trim(), type = h.length > 2 ? h[2].trim() : "";
                     i = -1;
                     for (int k = 0; k < families.size(); k++)
-                        if (families.get(k).isMalware() && families.get(k).name.equalsIgnoreCase(name)) { i = k; break; }
-                    if (i < 0) { families.add(new Family(name, "malware", "Zimperium")); i = families.size() - 1; }
+                        // no type given: whatever this family is already known as
+                        if ((type.isEmpty() ? !"watchware".equals(families.get(k).type) : families.get(k).type.equals(type))
+                                && families.get(k).name.equalsIgnoreCase(name)) { i = k; break; }
+                    if (i < 0) { families.add(new Family(name, type.isEmpty() ? "malware" : type, "")); i = families.size() - 1; }
                 } else if (i >= 0) {
                     (s.indexOf('.') < 0 ? sha : dom).putIfAbsent(s, i);
                 }

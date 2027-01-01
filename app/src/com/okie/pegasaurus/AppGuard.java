@@ -80,6 +80,15 @@ final class AppGuard {
                 "org.xrmhvlfx.litewnj3h");
         bad("Godfather Tech: remote-control and bank-fraud kit (CloudSEK, Nov 2026)",
                 "com.ninja.magic.safe", "net.mobile.gateway.sn55", "com.icontrol.protector");
+        // Dec 31 2026: same name in two write-ups of TAJ APPS' research (PCrisk, Gridinsoft)
+        bad("NetAxiom: remote-control trojan from a fake OfferUp \"verify your identity\" page (TAJ APPS, Dec 2026)",
+                "net.axiom.runtime");
+        bad("DragonDoll: spyware posing as a Chrome update, reads WhatsApp, Signal and Telegram (Positive Technologies, 2026)",
+                "com.me4dymbu.ysbf4ghb");
+        bad("StreamRAT: remote-control trojan from fake TV-streaming ads (ThreatFabric, Sep 2026)",
+                "io.base.one887", "io.meat.hint");
+        bad("NFCShare: fake bank app that copies your card by tap-to-pay (D3Lab, 2026)",
+                "com.modol.nap");
         bad("Midnight Mimosa: malware found in this app-lock app (Bitdefender, 2026)",
                 "com.mobile.applock.en", "com.mobile.applock.wt", "com.mobile.applock.tg");
         bad("Phone-bill fraud app: secretly runs up charges on your phone bill (CERT Polska, Sep 2026)",

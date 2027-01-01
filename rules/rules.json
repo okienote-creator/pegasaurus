@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "packages": {
     "tech.intel.dialer.updater": "Manic: banking trojan and spyware (ThreatFabric, 2026)",
     "org.honor.secure.helper": "Manic: banking trojan and spyware (ThreatFabric, 2026)",
@@ -24,6 +24,11 @@
     "com.android.miosport": "MoYu / BADBOX 2.0: sideloaded TV apps that rent out your internet to strangers (Deepfield, 2026)",
     "com.android.vo_vivo": "MoYu / BADBOX 2.0: sideloaded TV apps that rent out your internet to strangers (Deepfield, 2026)",
     "com.android.vo_fixture": "MoYu / BADBOX 2.0: sideloaded TV apps that rent out your internet to strangers (Deepfield, 2026)",
+    "com.me4dymbu.ysbf4ghb": "DragonDoll: spyware posing as a Chrome update, reads WhatsApp, Signal and Telegram (Positive Technologies, 2026)",
+    "io.base.one887": "StreamRAT: remote-control trojan from fake TV-streaming ads (ThreatFabric, Sep 2026)",
+    "io.meat.hint": "StreamRAT: remote-control trojan from fake TV-streaming ads (ThreatFabric, Sep 2026)",
+    "com.modol.nap": "NFCShare: fake bank app that copies your card by tap-to-pay (D3Lab, 2026)",
+    "net.axiom.runtime": "NetAxiom: remote-control trojan from a fake OfferUp \"verify your identity\" page (TAJ APPS, Dec 2026)",
     "com.tiktok.premium": "Bazuka: banking trojan that shows a fake home screen while it works (ThreatFabric, Nov 2026)",
     "com.tiktok.premium.pro": "Bazuka: banking trojan that shows a fake home screen while it works (ThreatFabric, Nov 2026)",
     "com.xcvuc.ocnsxn": "Perseus: remote-control trojan hidden in free TV apps, reads your notes (ThreatFabric, 2026)",

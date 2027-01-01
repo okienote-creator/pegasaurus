@@ -315,7 +315,17 @@ def apk_certs(f):
                         signer, o = piece(signers, o)
                         data = piece(signer, 0)[0]
                         _, q = piece(data, 0)
-                        found.add(piece(piece(data, q)[0], 0)[0])
+                        certs, q = piece(data, q)
+                        found.add(piece(certs, 0)[0])
+                        if kind != 0x7109871a:   # v3: the keys this app was signed with before ("proof of rotation")
+                            attrs, p = piece(data, q + 8)[0], 0
+                            while p < len(attrs):
+                                attr, p = piece(attrs, p)
+                                if struct.unpack_from("<I", attr)[0] == 0x3ba06f8c:
+                                    levels, w = attr[8:], 0
+                                    while w < len(levels):
+                                        level, w = piece(levels, w)
+                                        found.add(piece(piece(level, 0)[0], 0)[0])
     if not found:   # old apps: the certificate is in META-INF
         with zipfile.ZipFile(f) as z:
             for info in z.infolist():
@@ -351,7 +361,8 @@ def failed(out, err, rc):
 def run_tool(cmd, timeout=30):
     """Run adb pair/connect/devices/start-server with a time limit, so a stuck adb can't hang forever."""
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout,   # no black window popping up on Windows
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         return "timeout (no answer in %d seconds)" % timeout
@@ -513,6 +524,7 @@ ANDROID_KINDS = ("app:id", "android-property:name", "android-property-name:value
 # tzrat, promptspy), Cyble (CorpMDM "Cargo Hijack", Dec 22), CyberXTron (RatHat, Dec 12).
 BUILTIN_IOCS = {
     "file:hashes.sha256": {
+        "89204e6f16b97625c774b068e026283283028dcfea0fa31b5c37b52ab5b36a05": "CoreServices, the fake File Manager spy app (Dec 2026)",
         **{h: "Bazuka (ThreatFabric)" for h in (
             "f046b50166c8229b49839eeebcc7fd14bf3f198e4ec1bfde8a5b271e1407dec5",
             "4d572669d6000304a692874c1583021dfdb4f2f113ea487e470f7e4c486e503a",
@@ -601,6 +613,11 @@ BUILTIN_IOCS = {
         "com.android.sys.prot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
         "com.android.sys.gmsprot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
         "com.android.sys.bcprot": "Midnight Mimosa, built into some cheap phones (Bitdefender)",
+        "net.axiom.runtime": "NetAxiom",
+        "com.me4dymbu.ysbf4ghb": "DragonDoll",
+        "io.base.one887": "StreamRAT",
+        "io.meat.hint": "StreamRAT",
+        "com.modol.nap": "NFCShare",
         "com.tiktok.premium": "Bazuka",
         "com.tiktok.premium.pro": "Bazuka",
         "com.xcvuc.ocnsxn": "Perseus",
@@ -661,7 +678,7 @@ def add_builtin_iocs(iocs):
 
 
 def malware_list():
-    """tools/known-malware.txt: Android malware app fingerprints and servers from Zimperium (same file as the phone app).
+    """tools/known-malware.txt: Android malware app fingerprints and servers from Zimperium, ESET and AndroDR (same file as the phone app).
     A missing or damaged file only means fewer fingerprints: the other lists still work."""
     sha, dom, fam = {}, {}, None
     try:
@@ -671,7 +688,8 @@ def malware_list():
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("#"):
-            fam = s[1:].strip() + " malware (Zimperium)"
+            h = [x.strip() for x in s[1:].split("|")]   # family | source | type
+            fam = f"{h[0]} {dict(spyware='government spyware', stalkerware='stalkerware').get(h[-1], 'malware')} ({h[1] if h[1:] else 'Zimperium'})"
         elif fam and re.fullmatch(r"[0-9a-f]{64}", s):
             sha[s] = fam
         elif fam and re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", s):
@@ -1450,7 +1468,7 @@ class Scanner:
                      "A VPN is active or set to always on. If you don't use a VPN app, an unknown app may be "
                      "routing your traffic.", [f"always-on VPN app: {vpn}", f"tunnels: {', '.join(tun)}"])
         else:
-            self.add("VPN", "ok", "No VPN is running.")
+            self.add("VPN", "ok", "No VPN app is running.")
 
         # 19 Hosts file
         hosts = [l for l in a.sh("cat /system/etc/hosts").splitlines()
@@ -1624,7 +1642,9 @@ class Scanner:
                  "These app names contain words often used by monitoring apps." if sname else "None.", sname)
 
         # 40 Known spyware / stalkerware by app name
-        hits = [(k, self.iocs["app:id"][k.lower()]) for k in self.all_pkgs if k.lower() in self.iocs["app:id"]]
+        self.factory_apps = {k for k in self.all_pkgs if self.is_factory_core(k)}
+        hits = [(k, self.iocs["app:id"][k.lower()]) for k in self.all_pkgs
+                if k.lower() in self.iocs["app:id"] and k not in self.factory_apps]
         for k, fam in hits:
             self.flag(k, f"is KNOWN spyware/stalkerware ({fam})")
         self.ioc_finding("Known spyware apps (by name)", hits,
@@ -1701,7 +1721,7 @@ class Scanner:
         # NAME has the folder cut off, so look at the full command lines too (that's where /data/local/tmp shows)
         args = a.sh("ps -A -o USER,PID,ARGS")
         odd = sorted({l.strip() for l in (ps + "\n" + args).splitlines()
-                      if re.search(r"/data/local/tmp|frida|\bsu$|magisk", l)})
+                      if re.search(r"/data/local/tmp|frida(?!y)|\bsu$|magisk", l)})
         self.add("Unusual programs running", "bad" if odd else "ok",
                  "Programs are running from places normal apps never use." if odd else "Nothing unusual is running.",
                  odd[:20])
@@ -1925,8 +1945,9 @@ class Scanner:
 
         # 57 SIMs and eSIMs
         isub = a.sh("dumpsys isub")
-        carriers = sorted(set(re.findall(r"carrierName=([^,\]\n]+)", isub)))
-        esim = len(re.findall(r"(?:isEmbedded|mIsEmbedded)=true", isub))
+        lines = sim_records(isub)
+        carriers = sorted({n for n, _, _ in lines if n})
+        esim = sum(1 for _, _, e in lines if e)
         self.add("SIM cards and eSIMs", "info" if (esim or carriers) else "skip",
                  (f"{esim} eSIM profile(s) found. " if esim else "") + "Make sure every line below is yours. A SIM or eSIM "
                  "someone else added can get texts meant for a number. Also lock your SIM with a PIN and turn on your "
@@ -1935,6 +1956,18 @@ class Scanner:
 
 
     # ---------- helpers
+    def is_factory_core(self, pkg):
+        """Morpheus spyware calls itself com.android.core; some phones ship an app of their own with that name. Same rule as
+        the phone app: a built-in app signed with the phone maker's own key isn't the spyware. Unsure = not skipped."""
+        if pkg.lower() not in ("com.android.core", "com.android.cored", "com.android.corew") or pkg in self.third:
+            return False
+        try:
+            maker = apk_certs(PhoneFile(self.adb, "/system/framework/framework-res.apk"))
+            path = self.adb.sh(f"pm path {pkg}").splitlines()[0].replace("package:", "")
+            return bool(maker & apk_certs(PhoneFile(self.adb, path)))
+        except Exception:
+            return False
+
     PRELOAD_DIRS = ("/product/", "/vendor/", "/preload/", "/system/", "/system_ext/", "/prism/", "/optics/",
                     "/odm/", "/oem/", "/carrier/", "/apex/", "/hidden/", "/data/preload/")
 
@@ -2357,7 +2390,7 @@ def deep_scan(scanner, outdir):
     io = scanner.iocs
     hits, sites, mixed = [], set(), False
     for t in tokens:
-        if t in io["app:id"] and len(t) > 7:   # a very short name (x.cpe) can be anything in free text
+        if t in io["app:id"] and len(t) > 7 and t not in {k.lower() for k in getattr(scanner, "factory_apps", ())}:   # a very short name (x.cpe) can be anything in free text
             hits.append(("app", t, io["app:id"][t]))
         if len(t) == 64 and t in io["file:hashes.sha256"]:
             hits.append(("file fingerprint", t, io["file:hashes.sha256"][t]))

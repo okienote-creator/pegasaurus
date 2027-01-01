@@ -337,3 +337,30 @@ and each "Fix it for me" action with Android's own source (AOSP) to find checks 
   says to extract it first; odd characters in a phone's model name can't stop the report on Windows.
 - 168. **16 spy apps get their own name.** Echap writes some headings as "name :" with an extra space, so JJSpy, KidsShield, NexSpy,
   WebWatcher, Spylix and others were found but reported as "RealtimeSpy" or "AndroidPolice". Fixed in the reader and the built-in list.
+
+## Daily research, 2026-12-31
+- 169. **About 900 more spy apps recognised by their exact file**, from two more public lists that earlier runs only watched for changes:
+  ESET (github.com/eset/malware-ioc: ProSpy/ToSpy posing as Signal and ToTok, VajraSpy, AridSpy, BadBazaar, GravityRAT, BirdCall,
+  NGate...) and AndroDR (github.com/android-sigma-rules/rules, CC BY 4.0: SpyNote, Arsink, AntiDot, Triada, XCPE, FinSpy,
+  NoviSpy, EagleMsgSpy...). Same shared file for phone and PC. Left out: payment scams that don't spy, ad and DDoS botnets, coin
+  miners, unnamed samples, and samples named AetherC2 (also the name of a game emulator).
+- 170. **New app names**: NetAxiom (TAJ APPS, Dec 29: a fake OfferUp "verify your identity" page), DragonDoll (Positive Technologies:
+  a fake Chrome update), StreamRAT (ThreatFabric), NFCShare (D3Lab). Also in the daily phone update. The fake "File Manager"
+  (CoreServices) is now also known by its exact file. Servers of DragonDoll, ProSpy, XCPE, Midnight Mimosa, BankBot-YNRK and Oblivion RAT.
+  Fake download sites of ProSpy, DCHSpy, MarkiRAT and DragonDoll: phone link check only, as visiting a page isn't an infection.
+- Checked, nothing to add: MVT, Echap, Zimperium, ESET and Doctor Web lists unchanged; CISA's new entry is a company server. No
+  January 2027 bulletin yet (Google's usual day is the first Monday, Jan 4). No new mercenary spyware, AI-app, tracker or SIM trick.
+  Left out: app names with a single source, Paragon's certificate names (not servers), DoNot's servers from 2021.
+- 171. **No more "Chrome hasn't updated in 6574 days"** on an up-to-date phone: a browser still running from the phone's own system has
+  a made-up file date. The version check still catches an old browser.
+- 172. **Link check: punctuation right after a link** (curly quotes, WhatsApp *bold*, dashes) no longer makes a real site look fake.
+  More real company sites known (google.dev, cloud.microsoft, amazon.jobs...).
+- 173. **"I trust this app" now also works for AI apps.** Known spyware is still flagged.
+- 174. **Nothing of Pegasaurus is copied to a new phone.** The old phone's SIM memory and "Notes" disguise setting made no sense there:
+  the icon could say Pegasaurus while the app thought it was disguised.
+- 175. **PC:** an app with "friday" in its name isn't taken for the hacking tool Frida; no black windows popping up while two
+  connections are seen; eSIMs counted right on Android 12 and 14; a maker's own com.android.core isn't called spyware (same rule as the
+  phone app); an app's older signing keys are checked too; "No VPN app is running" instead of "No VPN".
+- 176. **Link check reads an address the way a browser does.** A fake link could hide its real site behind a backslash, an @, a quote or
+  % codes (paypal-login.help\@paypal.com) and come out as clean.
+- 177. **File scan: a save cut short can't leave a half answer** that would count a file as clean from then on.

@@ -471,14 +471,19 @@ final class FileScanner {
             String l;
             while ((l = br.readLine()) != null) {
                 int i = l.lastIndexOf('\t');
-                if (i > 0) cache.put(l.substring(0, i), l.substring(i + 1));
+                if (i > 0 && l.substring(i + 1).matches("[0-9a-f]{64}|apk|zip|hidden|clean")) cache.put(l.substring(0, i), l.substring(i + 1));
             }
         } catch (Exception ignored) { }
     }
 
     private void saveCache() {
-        try (PrintWriter pw = new PrintWriter(new FileWriter(cacheFile()))) {
+        // written next to it and swapped in when complete, so a save cut short can't leave half an answer behind
+        File tmp = new File(cacheFile().getPath() + "." + System.nanoTime() + ".tmp");
+        boolean ok = false;
+        try (PrintWriter pw = new PrintWriter(new FileWriter(tmp))) {
             for (Map.Entry<String, String> e : newCache.entrySet()) pw.println(e.getKey() + "\t" + e.getValue());
+            ok = !pw.checkError();
         } catch (Exception ignored) { }
+        if (!ok || !tmp.renameTo(cacheFile())) tmp.delete();
     }
 }

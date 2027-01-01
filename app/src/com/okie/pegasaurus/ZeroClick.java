@@ -179,7 +179,13 @@ final class ZeroClick {
             try {
                 PackageInfo pi = c.getPackageManager().getPackageInfo(b[0], 0);
                 if (pi.applicationInfo == null || !pi.applicationInfo.enabled) continue;   // disabled = rolled back on purpose, not a risk
-                long days = (System.currentTimeMillis() - pi.lastUpdateTime) / 86_400_000L;
+                // a browser still running from the phone's own system has a made-up file date (often 2009): then the system's date counts
+                int fl = pi.applicationInfo.flags;
+                boolean factory = (fl & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                        && (fl & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0;
+                long date = factory ? Math.max(pi.lastUpdateTime, android.os.Build.TIME) : pi.lastUpdateTime;
+                // both made up (before 2018): the age isn't known, so nothing is claimed about it. The version is still compared.
+                long days = date < 1_514_764_800_000L ? 0 : (System.currentTimeMillis() - date) / 86_400_000L;
                 // other makers number their own WebView differently: only Google's numbers can be compared
                 Integer cmp = b[0].matches("com\\.(google\\.android\\.webview|android\\.webview|android\\.chrome)")
                         ? compareVersions(pi.versionName, CHROMIUM_FIXED) : null;

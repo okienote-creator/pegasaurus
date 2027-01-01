@@ -84,6 +84,7 @@ final class AiGuard {
         if (nl != null) for (String s : nl.split(":")) if (s.contains("/")) notif.add(s.substring(0, s.indexOf('/')));
 
         java.util.List<AppRecord> aiApps = new java.util.ArrayList<>();
+        Set<String> trusted = Prefs.trusted(c);   // "it won't be flagged again": still in the inventory and the chaining check
         for (AppRecord a : apps) {
             // built-in AI (Gemini, Galaxy AI) still counts for the inventory and the AI-chaining check: it reads other apps too
             if (a.system) { if (BUILTIN_AI.contains(a.pkg) && (acc.contains(a.pkg) || notif.contains(a.pkg) || a.updatedSystem)) aiApps.add(a); continue; }
@@ -92,7 +93,7 @@ final class AiGuard {
             boolean fromStore = Scanner.trustedInstaller(c.getPackageManager(), a);
 
             // 1. Fake / look-alike AI apps
-            for (Map.Entry<String, String[]> e : official.entrySet()) {
+            if (!trusted.contains(a.pkg)) for (Map.Entry<String, String[]> e : official.entrySet()) {
                 String brand = e.getKey();
                 if (!brandWord.get(brand).matcher(name).find()) continue;
                 // some brand names are everyday words or first names (Claude, Sora, Gemini, Copilot, Kimi): only an AI app counts
@@ -138,7 +139,7 @@ final class AiGuard {
             // 2. AI apps with whole-screen powers
             boolean ai = isAi(a);
             if (ai) aiApps.add(a);
-            if (!ai) continue;
+            if (!ai || trusted.contains(a.pkg)) continue;
             boolean seesScreen = acc.contains(a.pkg), readsNotifs = notif.contains(a.pkg);
             if (!seesScreen && !readsNotifs) continue;
             Finding f = new Finding(seesScreen ? Sev.MEDIUM : Sev.LOW,

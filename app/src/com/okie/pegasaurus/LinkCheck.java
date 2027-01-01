@@ -1,7 +1,6 @@
 package com.okie.pegasaurus;
 
 import java.net.IDN;
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -21,10 +20,12 @@ final class LinkCheck {
         void flag(int lvl, String why) { danger = Math.max(danger, lvl); if (!reasons.contains(why)) reasons.add(why); }
     }
 
-    static final Pattern URL = Pattern.compile("(?i)(?<![\\p{L}\\p{N}])((?:https?://|www\\.)[^\\s<>\"']+"
+    // a quote ends a link, unless it's inside the address on purpose (paypal.com'@evil.help)
+    private static final String CH = "[^\\s<>\"']|[\"'](?=[^\\s<>\"'/]*[@%]|\\.\\p{L})";
+    static final Pattern URL = Pattern.compile("(?i)(?<![\\p{L}\\p{N}])((?:https?://|www\\.)(?:" + CH + ")+"
             // no list of endings is ever complete: any name.ending followed by /something is a link
-            + "|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?-i:[a-z]{2,24}|[A-Z]{2,24})(?::\\d{1,5})?/[^\\s<>\"']+"
-            + "|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?:com|net|org|info|xyz|top|io|co|me|ly|gl|link|click|live|site|online|app|ru|cn|tk|ml|ga|cf|gq|us|biz|shop|vip|icu|cc|ws|buzz|rest|support|sbs|cyou|loan|country|kim|monster|cfd|qpon|bond)(?:\\.[a-z]{2})?(?![\\p{L}\\p{N}-])(?:/[^\\s<>\"']*)?)");
+            + "|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?-i:[a-z]{2,24}|[A-Z]{2,24})(?::\\d{1,5})?/(?:" + CH + ")+"
+            + "|[\\p{L}\\p{N}][\\p{L}\\p{N}.-]*\\.(?:com|net|org|info|xyz|top|io|co|me|ly|gl|link|click|live|site|online|app|ru|cn|tk|ml|ga|cf|gq|us|biz|shop|vip|icu|cc|ws|buzz|rest|support|sbs|cyou|loan|country|kim|monster|cfd|qpon|bond)(?:\\.[a-z]{2})?(?![\\p{L}\\p{N}-])(?:/(?:" + CH + ")*)?)");
     static final String[] SHORTENERS = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "ow.ly", "cutt.ly", "rebrand.ly",
             "shorturl.at", "rb.gy", "t.ly", "tiny.cc", "s.id", "bl.ink", "lnkd.in", "qrco.de", "short.gy", "u.to"};
     static final String[] RISKY_TLDS = {"xyz", "top", "tk", "ml", "ga", "cf", "gq", "click", "icu", "buzz", "rest", "sbs",
@@ -36,19 +37,19 @@ final class LinkCheck {
 
     static final String[][] BRANDS = {
             {"paypal", "paypal.com", "paypal.me"}, {"apple", "apple.com", "icloud.com", "apple.co", "apple.news"}, {"icloud", "icloud.com", "apple.com"},
-            {"amazon", "amazon.com", "amazon.co.uk", "amazon.ca", "amazon.de", "amzn.to", "amazon.in", "amazon.co.jp", "amazon.com.au",
+            {"amazon", "amazon.com", "amazon.jobs", "amazon.co.uk", "amazon.ca", "amazon.de", "amzn.to", "amazon.in", "amazon.co.jp", "amazon.com.au",
              "amazon.fr", "amazon.it", "amazon.es", "amazon.com.mx", "amazon.com.br", "amazon.nl", "amazon.se", "amazon.pl",
              "amazon.com.be", "amazon.com.tr", "amazon.ae", "amazon.sa", "amazon.eg", "amazon.sg", "amazon.ie", "amazon.cn", "amazonaws.com", "media-amazon.com", "amazontrust.com"},
-            {"google", "google.com", "goo.gl", "youtube.com", "g.co", "googleapis.com", "googleusercontent.com", "gstatic.com"}, {"microsoft", "microsoft.com", "live.com", "office.com", "microsoftonline.com", "microsoft365.com", "microsoftstore.com"},
+            {"google", "google.com", "goo.gl", "youtube.com", "g.co", "googleapis.com", "googleusercontent.com", "gstatic.com", "google.dev"}, {"microsoft", "microsoft.com", "live.com", "office.com", "microsoftonline.com", "microsoft365.com", "microsoftstore.com", "cloud.microsoft"},
             {"netflix", "netflix.com", "netflix.net"}, {"usps", "usps.com", "usps.gov"}, {"fedex", "fedex.com"}, {"ups", "ups.com"}, {"dhl", "dhl.com"},
             {"chase", "chase.com"}, {"wellsfargo", "wellsfargo.com", "wf.com"}, {"bankofamerica", "bankofamerica.com", "bofa.com"},
             {"citi", "citi.com", "citibank.com"}, {"venmo", "venmo.com"}, {"cashapp", "cash.app"}, {"zelle", "zellepay.com"},
             {"coinbase", "coinbase.com"}, {"facebook", "facebook.com", "fb.com", "fb.me", "facebookmail.com", "fbcdn.net", "facebook.net"}, {"instagram", "instagram.com", "cdninstagram.com"},
-            {"whatsapp", "whatsapp.com", "wa.me", "whatsapp.net"}, {"samsung", "samsung.com"}, {"tmobile", "t-mobile.com"},
+            {"whatsapp", "whatsapp.com", "wa.me", "whatsapp.net"}, {"samsung", "samsung.com", "samsung.com.cn"}, {"tmobile", "t-mobile.com"},
             {"t-mobile", "t-mobile.com"}, {"verizon", "verizon.com", "vzw.com"}, {"att", "att.com", "att.net"},
             {"irs", "irs.gov"}, {"walmart", "walmart.com", "walmart.ca", "walmart.com.mx"},
             {"costco", "costco.com", "costco.ca", "costco.co.uk", "costco.com.mx", "costco.co.jp", "costco.co.kr", "costco.com.au", "costco.com.tw"},
-            {"ebay", "ebay.com", "ebay.co.uk", "ebay.de", "ebay.ca", "ebay.com.au", "ebay.fr", "ebay.it", "ebay.es", "ebay.at", "ebay.ch",
+            {"ebay", "ebay.com", "ebay.com.tw", "ebay.co.uk", "ebay.de", "ebay.ca", "ebay.com.au", "ebay.fr", "ebay.it", "ebay.es", "ebay.at", "ebay.ch",
              "ebay.be", "ebay.ie", "ebay.nl", "ebay.pl", "ebay.com.hk", "ebay.com.sg", "ebay.com.my", "ebay.ph", "ebay.in"}};
     /**
      * Google runs its search site on almost every country ending (google.de, google.co.uk, google.com.au), so instead of a
@@ -126,22 +127,23 @@ final class LinkCheck {
     }
 
     private static void checkUrl(String raw, Result r, Function<String, Known> bad) {
-        String u = raw.matches("(?i)^https?://.*") ? raw : "http://" + raw;
-        String host, userInfo = null, path = "";
-        try {
-            URI uri = new URI(u.replace(" ", "%20"));
-            host = uri.getHost();
-            userInfo = uri.getRawUserInfo();
-            path = uri.getRawPath() == null ? "" : uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
-            if (host == null) {
-                Matcher hm = Pattern.compile("(?i)^https?://(?:[^@/]*@)?([^/:?#]+)").matcher(u);
-                host = hm.find() ? hm.group(1) : null;
-            }
-        } catch (Exception e) {
-            Matcher hm = Pattern.compile("(?i)^https?://(?:[^@/]*@)?([^/:?#]+)").matcher(u);
-            host = hm.find() ? hm.group(1) : null;
+        // read the address the way a browser does: "\" counts as "/", and the real site is what comes after the last "@"
+        String u = raw.replace('\\', '/').replaceFirst("(?i)^https?:/+", "");
+        int end = 0;
+        while (end < u.length() && "/?#".indexOf(u.charAt(end)) < 0) end++;
+        String host = u.substring(0, end), userInfo = null, path = u.substring(end).replaceFirst("#.*", "");
+        int at = host.lastIndexOf('@');
+        if (at >= 0) { userInfo = host.substring(0, at); host = host.substring(at + 1); }
+        if (!host.startsWith("[")) host = host.replaceFirst(":.*", "");
+        if (host.indexOf('%') >= 0) {   // browsers decode %2e to a dot; no real link is written like that
+            try { host = java.net.URLDecoder.decode(host.replace("+", "%2B"), "UTF-8"); } catch (Exception e) { /* keep as is */ }
+            r.flag(2, "Hides its real address (" + host + ") behind % codes. Real links don't do that");
         }
-        if (host == null) return;
+        if (host.isEmpty()) return;
+        // a closing quote, WhatsApp star, dash... typed right after the address isn't part of it. Only when no more dots
+        // follow: in "paypal.com’.evil.com" everything belongs to the address.
+        if (!host.startsWith("[")) host = host.replaceAll("[\u201c\u201d\u2018\u2019\u2026\u2014\u2013\u00bb\u203a*'\\]}|][^.\u3002\uff0e\uff61]*$", "")
+                .replaceAll("_+$", "");
         host = host.replaceAll("[.\u3002\uff0e\uff61]$", "");
         // capital I used as a small l (appIe.com): only in mixed-case hosts; in an all-capitals host an I is just an I
         String looks = host.matches(".*\\p{Ll}.*") ? host.replace("I", "l") : host;
